@@ -32,8 +32,9 @@ jobs:
       matrix:
         include:
           - { os: windows-latest, target: x86_64-pc-windows-msvc }
-          - { os: macos-latest,   target: aarch64-apple-darwin }
-          - { os: macos-latest,   target: x86_64-apple-darwin }
+          # both Macs in one job (a second macOS job can wait for a runner until it is cancelled);
+          # the Intel build is cross-compiled on the ARM runner
+          - { os: macos-latest,   target: aarch64-apple-darwin, also: x86_64-apple-darwin }
           # older Ubuntu = older glibc = the binary runs on more Linux versions
           - { os: ubuntu-22.04,   target: x86_64-unknown-linux-gnu }
     runs-on: ${{ matrix.os }}
@@ -41,6 +42,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup target add ${{ matrix.target }}
       - run: cargo xtask build --target ${{ matrix.target }} --out out
+      - if: matrix.also
+        run: rustup target add ${{ matrix.also }} && cargo xtask build --target ${{ matrix.also }} --out out
       - uses: actions/upload-artifact@v4
         with:
           name: bin-${{ matrix.target }}
