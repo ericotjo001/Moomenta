@@ -101,17 +101,17 @@ impl Brain {
         tot / tasks.max(1) as f32
     }
 
-    /// Exam on fresh checkable tasks, greedy-ish replies, no learning. Returns accuracy in [0, 1].
-    pub fn practice_exam(&mut self, n: usize, seed: u64) -> (f32, f32) {
-        let mut rng = Rng::new(seed);
-        let (mut sums, mut reps, mut ns, mut nr) = (0.0, 0.0, 0, 0);
+    /// Part of an exam on fresh checkable tasks (greedy-ish replies, no learning):
+    /// adds (sums right, sums asked, repeats right, repeats asked).
+    pub fn practice_exam_part(&mut self, rng: &mut Rng, n: usize, acc: &mut [f32; 4]) {
         for _ in 0..n {
-            let t = make_task(&mut rng);
+            let t = make_task(rng);
             let r = self.chat_with_temp(&t.question, 0.3);
             let ok = (check(&t, &r) >= 0.99) as u8 as f32;
-            if t.kind == 0 { sums += ok; ns += 1 } else { reps += ok; nr += 1 }
+            let i = if t.kind == 0 { 0 } else { 2 };
+            acc[i] += ok;
+            acc[i + 1] += 1.0;
         }
-        (sums / ns.max(1) as f32, reps / nr.max(1) as f32)
     }
 
     pub fn chat_with_temp(&mut self, q: &str, temp: f32) -> String {

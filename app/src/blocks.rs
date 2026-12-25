@@ -220,42 +220,31 @@ impl Brain {
         (text, c)
     }
 
-    /// One round: learn the lessons, then practise with checked rewards. Returns mean reward.
-    pub fn build_round(&mut self, lessons_n: usize, tasks: usize, tries: usize) -> (f32, f32) {
-        let t = lessons(lessons_n, &mut self.rng);
-        let loss = self.lm_train(&t, 1);
-        let mut tot = 0.0;
-        for _ in 0..tasks {
-            let g = random_goal(&mut self.rng, 0);
-            let target = cubes(&g).unwrap();
-            let q = goal_text(&g);
-            let mut rng = Rng::new(self.rng.next_u64());
-            self.model.flush();
-            let reps: Vec<crate::cortex::Reply> = {
-                let embed = embedder(&self.model);
-                self.core.propose(&q, &embed, &mut rng, MAX_WORDS, 0.8, tries)
-            };
-            let rewards: Vec<f32> = reps.iter().map(|r| score(&parse_build(&self.core.decode(r), g.x, g.z), &target)).collect();
-            tot += self.reward_update(&q, reps, &rewards);
-        }
-        (loss, tot / tasks.max(1) as f32)
+    /// One rewarded practice build (several tries, scored by overlap). Returns the mean reward.
+    pub fn build_task(&mut self, tries: usize) -> f32 {
+        let g = random_goal(&mut self.rng, 0);
+        let target = cubes(&g).unwrap();
+        let q = goal_text(&g);
+        let mut rng = Rng::new(self.rng.next_u64());
+        self.model.flush();
+        let reps: Vec<crate::cortex::Reply> = {
+            let embed = embedder(&self.model);
+            self.core.propose(&q, &embed, &mut rng, MAX_WORDS, 0.8, tries)
+        };
+        let rewards: Vec<f32> = reps.iter().map(|r| score(&parse_build(&self.core.decode(r), g.x, g.z), &target)).collect();
+        self.reward_update(&q, reps, &rewards)
     }
 
-    /// Test on fixed goals: (mean overlap, exact share) for trained goals, new places, new sizes.
-    pub fn build_quiz(&mut self, n: usize) -> [(f32, f32); 3] {
-        let mut out = [(0.0, 0.0); 3];
-        for k in 0..3u8 {
-            let mut rng = Rng::new(42 + k as u64);
-            let k = k as usize;
-            for _ in 0..n {
-                let g = random_goal(&mut rng, k as u8);
-                let (_, c) = self.build(&goal_text(&g), 0.05);
-                let s = score(&c, &cubes(&g).unwrap());
-                out[k].0 += s / n as f32;
-                out[k].1 += (s >= 0.999) as u8 as f32 / n as f32;
-            }
+    /// Part of the build quiz on fixed goals of kind `k` (0 trained, 1 new places, 2 new sizes):
+    /// adds (overlap, exact) for `n` goals drawn from `rng` (seed 42 + k for the whole quiz).
+    pub fn build_quiz_part(&mut self, k: u8, rng: &mut Rng, n: usize, acc: &mut (f32, f32)) {
+        for _ in 0..n {
+            let g = random_goal(rng, k);
+            let (_, c) = self.build(&goal_text(&g), 0.05);
+            let s = score(&c, &cubes(&g).unwrap());
+            acc.0 += s;
+            acc.1 += (s >= 0.999) as u8 as f32;
         }
-        out
     }
 }
 

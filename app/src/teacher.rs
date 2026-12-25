@@ -1,7 +1,7 @@
 //! Teacher loop: an Ollama model writes lessons → Moomenta learns them → the teacher
 //! examines Moomenta and grades it → the next lessons target its weaknesses. Repeat.
 //! Everything is kept in states/curriculum/ (lessons, exams, progress.cfg).
-use crate::agent::Brain;
+use crate::shared::Ctx;
 use crate::linalg::Rng;
 use crate::ollama::Ollama;
 use appinfo::{config, paths};
@@ -100,17 +100,19 @@ fn lesson_prompt(level: usize, topic: &str, weak: &str, convs: usize) -> String 
     )
 }
 
-/// Run `rounds` teaching rounds (or until `stop()` / the target score is reached).
-pub fn teach(b: &mut Brain, ol: &Ollama, rounds: u32, lessons: usize, target: f32, stop: &mut dyn FnMut() -> bool, log: &mut dyn FnMut(&str)) {
+/// Teaching rounds `from+1..=total` (or until `stop()` / the target score is reached).
+/// The model is taken only while it learns, answers or is rewarded, never while the teacher thinks.
+pub fn teach(cx: &mut Ctx, ol: &Ollama, from: usize, total: usize, lessons: usize, target: f32) {
+    let sh = cx.sh;
     if let Err(e) = ol.check() {
-        log(&format!("Ollama: {}", e));
+        cx.log(&format!("Ollama: {}", e));
         return;
     }
     let mut p = progress();
     let mut rng = Rng::from_time();
-    log(&format!("teacher {} · starting at round {}, level {} ({}), last score {:.1}", ol.model, p.round + 1, p.level + 1, LEVELS[p.level], p.score));
-    for _ in 0..rounds {
-        if stop() {
+    cx.log(&format!("teacher {} · starting at round {}, level {} ({}), last score {:.1}", ol.model, p.round + 1, p.level + 1, LEVELS[p.level], p.score));
+    for r in from + 1..=total {
+        if cx.stop() {
             break;
         }
         p.round += 1;
@@ -119,11 +121,11 @@ pub fn teach(b: &mut Brain, ol: &Ollama, rounds: u32, lessons: usize, target: f3
         // 1) lessons
         let mut new_text = Vec::new();
         for k in 0..lessons {
-            if stop() {
+            if cx.stop() {
                 break;
             }
             let topic = TOPICS[rng.below(TOPICS.len())];
-            log(&format!("round {} · asking the teacher for lesson {}/{} ({})…", p.round, k + 1, lessons, topic));
+            cx.log(&format!("round {} · asking the teacher for lesson {}/{} ({})…", p.round, k + 1, lessons, topic));
             match ol.generate(&lesson_prompt(p.level, topic, &p.weaknesses, 20), 0.9, false) {
                 Ok(raw) => {
                     let t = clean_dialogue(&raw);
@@ -131,11 +133,11 @@ pub fn teach(b: &mut Brain, ol: &Ollama, rounds: u32, lessons: usize, target: f3
                         let _ = fs::write(rd.join(format!("lesson-{}.txt", k + 1)), &t);
                         new_text.push(t);
                     } else {
-                        log("  (unusable lesson, skipped)");
+                        cx.log("  (unusable lesson, skipped)");
                     }
                 }
                 Err(e) => {
-                    log(&format!("  teacher error: {}", e));
+                    cx.log(&format!("  teacher error: {}", e));
                     return;
                 }
             }
@@ -148,26 +150,26 @@ pub fn teach(b: &mut Brain, ol: &Ollama, rounds: u32, lessons: usize, target: f3
         let t0 = std::time::Instant::now();
         let mut loss = 0.0;
         for t in &new_text {
-            b.learn_dialogue(t);
-            loss = b.lm_train(t, 3);
+            sh.step(|b| b.learn_dialogue(t));
+            loss = crate::jobs::train(cx, t, 3);
         }
         for t in &replay {
-            b.lm_train(t, 1);
+            crate::jobs::train(cx, t, 1);
         }
         // keep the reasoning skill alive (replay of built-in drills; see EXPERIMENTS.md)
         let drill = crate::drills::text(true, 100, &mut rng);
-        b.lm_train(&drill, 1);
-        log(&format!("  learned {} new + {} old lessons in {:.1}s · loss {:.2} (perplexity {:.0}) · vocabulary {} words",
-                     new_text.len(), replay.len(), t0.elapsed().as_secs_f64(), loss, loss.exp(), b.core.vocab_len()));
+        crate::jobs::train(cx, &drill, 1);
+        cx.log(&format!("  learned {} new + {} old lessons in {:.1}s · loss {:.2} (perplexity {:.0}) · vocabulary {} words",
+                     new_text.len(), replay.len(), t0.elapsed().as_secs_f64(), loss, loss.exp(), sh.step(|b| b.core.vocab_len()).unwrap_or(0)));
         // 3) exam
         let qs = match ol.generate(&format!("Write 6 different short things a person might say to a friendly chatbot. Level: {}. One per line, no numbering, no quotes, nothing else.", LEVELS[p.level]), 1.0, false) {
             Ok(r) => clean_list(&r, 6),
-            Err(e) => { log(&format!("  teacher error: {}", e)); return; }
+            Err(e) => { cx.log(&format!("  teacher error: {}", e)); return; }
         };
         let mut pairs = String::new();
         let mut exam = String::new();
         for (i, q) in qs.iter().enumerate() {
-            let a = b.chat(q).0;
+            let a = sh.step(|b| b.chat(q).0).unwrap_or_default();
             pairs.push_str(&format!("{}. User: {} | Bot: {}\n", i + 1, q, a));
             exam.push_str(&format!("User: {}\nBot: {}\n", q, a));
         }
@@ -179,16 +181,16 @@ pub fn teach(b: &mut Brain, ol: &Ollama, rounds: u32, lessons: usize, target: f3
         p.score = if scores.is_empty() { 0.0 } else { scores.iter().sum::<f32>() / scores.len() as f32 };
         p.weaknesses = weak;
         let _ = fs::write(rd.join("exam.txt"), format!("{}\nscores: {:?}\naverage: {:.2}\nweaknesses: {}\n", exam, scores, p.score, p.weaknesses));
-        log(&format!("  exam:\n{}  score {:.1}/10 · teacher says: {}", indent(&exam), p.score, p.weaknesses));
+        cx.log(&format!("  exam:\n{}  score {:.1}/10 · teacher says: {}", indent(&exam), p.score, p.weaknesses));
         // 4) reward learning: the teacher grades several of Moomenta's own tries per question
-        if !qs.is_empty() && !stop() {
-            let tries: Vec<Vec<crate::cortex::Reply>> = qs.iter().map(|q| b.candidates(q, 4)).collect();
+        if !qs.is_empty() && !cx.stop() {
+            let tries: Vec<Vec<crate::cortex::Reply>> = qs.iter().map(|q| sh.step(|b| b.candidates(q, 4)).unwrap_or_default()).collect();
             let mut list = String::new();
             let mut n = 0;
             for (q, ts) in qs.iter().zip(&tries) {
                 for t in ts {
                     n += 1;
-                    list.push_str(&format!("{}. User: {} | Bot: {}\n", n, q, b.core.decode(t)));
+                    list.push_str(&format!("{}. User: {} | Bot: {}\n", n, q, sh.step(|b| b.core.decode(t)).unwrap_or_default()));
                 }
             }
             if let Ok(g) = ol.generate(&format!(
@@ -199,20 +201,21 @@ pub fn teach(b: &mut Brain, ol: &Ollama, rounds: u32, lessons: usize, target: f3
                     let mut tot = 0.0;
                     for (i, (q, ts)) in qs.iter().zip(tries).enumerate() {
                         let r: Vec<f32> = sc[i * 4..i * 4 + 4].iter().map(|x| x / 10.0).collect();
-                        tot += b.reward_update(q, ts, &r);
+                        tot += sh.step(|b| b.reward_update(q, ts, &r)).unwrap_or(0.0);
                     }
-                    log(&format!("  reward learning on {} graded tries · mean reward {:.2}", n, tot / qs.len() as f32));
+                    cx.log(&format!("  reward learning on {} graded tries · mean reward {:.2}", n, tot / qs.len() as f32));
                 }
             }
         }
         if p.score >= 6.0 && p.level + 1 < LEVELS.len() {
             p.level += 1;
-            log(&format!("  ▲ level up → {} ({})", p.level + 1, LEVELS[p.level]));
+            cx.log(&format!("  ▲ level up → {} ({})", p.level + 1, LEVELS[p.level]));
         }
         save_progress(&p);
-        if let Err(e) = b.save_all() { log(&format!("  save failed: {}", e)); }
+        crate::jobs::save_quiet(cx);
+        cx.prog(r as f64, total as f64);
         if p.level + 1 == LEVELS.len() && p.score >= target {
-            log(&format!("target reached: score {:.1} at the top level", p.score));
+            cx.log(&format!("target reached: score {:.1} at the top level", p.score));
             break;
         }
     }

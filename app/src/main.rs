@@ -22,6 +22,8 @@ mod sam_eval;
 mod sam_io;
 mod sam_out;
 mod session;
+mod shared;
+mod jobs;
 mod store;
 mod teacher;
 mod train;
@@ -54,7 +56,6 @@ fn main() {
         return;
     }
     let mut log = |s: &str| println!("{}", s);
-    let mut never = || false;
     let name = flag("--model").unwrap_or_else(|| "brain".into());
     let mut b = match session::make_brain(&name, args.iter().any(|a| a == "--new"), flag("--env"), &st, &mut log) {
         Ok(b) => b,
@@ -63,7 +64,6 @@ fn main() {
             std::process::exit(1)
         }
     };
-    let b = &mut b;
     let show = |r: Vec<(f32, &agent::Entry)>| {
         if r.is_empty() {
             println!("  (nothing remembered yet — let it learn first)");
@@ -72,8 +72,15 @@ fn main() {
             println!("  {:.2}  {} @{}\n        {}", s, e.file, e.offset, e.preview);
         }
     };
+    let sh = shared::Shared::new(None);
+    let run = |b: agent::Brain, f: &mut dyn FnMut(&mut shared::Ctx)| -> agent::Brain {
+        sh.replace(Some(b));
+        let (mut never, mut log, mut prog) = (|| false, |s: &str| println!("{}", s), |_: f64, _: f64| {});
+        f(&mut shared::Ctx { sh: &sh, stop: &mut never, log: &mut log, prog: &mut prog });
+        sh.replace(None).expect("model")
+    };
     if let Some(n) = flag("--learn").and_then(|s| s.parse().ok()) {
-        session::learn(b, Some(n), &mut never, &mut log);
+        b = run(b, &mut |cx| jobs::learn(cx, Some(n)));
     }
     if let Some(q) = flag("--ask") {
         println!("ask: {}", q);
@@ -84,7 +91,7 @@ fn main() {
         show(b.imagine(&p, 5));
     }
     if let Some(n) = flag("--teach").and_then(|s| s.parse().ok()) {
-        session::teach(b, &st, n, &mut never, &mut log);
+        b = run(b, &mut |cx| session::teach(cx, &st, 0, n));
     }
     if let Some(f) = flag("--train-file") {
         let epochs = flag("--epochs").and_then(|e| e.parse().ok()).unwrap_or(1);
@@ -93,7 +100,7 @@ fn main() {
                 b.learn_dialogue(&t);
                 let l = b.lm_train(&t, epochs);
                 println!("trained on {} ({} epochs): loss {:.3}", f, epochs, l);
-                session::save(b, &mut log);
+                session::save(&mut b, &mut log);
             }
             Err(e) => println!("{}: {}", f, e),
         }
@@ -108,17 +115,19 @@ fn main() {
         }
     }
     if let Some(n) = flag("--drills").and_then(|s| s.parse::<usize>().ok()) {
-        session::drill(b, n, flag("--drill-mode").as_deref() != Some("direct"), &mut never, &mut log);
+        let steps = flag("--drill-mode").as_deref() != Some("direct");
+        b = run(b, &mut |cx| jobs::drill(cx, 0, n, steps));
     }
     if args.iter().any(|a| a == "--sum-quiz") {
-        let (t, h) = drills::quiz(b);
-        println!("sum quiz: trained pairs {:.0}% right, never-seen pairs {:.0}% right", t * 100.0, h * 100.0);
+        let mut r = (0.0, 0.0);
+        b = run(b, &mut |cx| r = jobs::sum_quiz(cx));
+        println!("sum quiz: trained pairs {:.0}% right, never-seen pairs {:.0}% right", r.0 * 100.0, r.1 * 100.0);
     }
     if let Some(n) = flag("--practice").and_then(|s| s.parse::<usize>().ok()) {
-        session::practice(b, n, &mut never, &mut log);
+        b = run(b, &mut |cx| jobs::practice(cx, 0, n));
     }
     if let Some(n) = flag("--build-train").and_then(|s| s.parse::<usize>().ok()) {
-        session::build_train(b, n, &mut never, &mut log);
+        b = run(b, &mut |cx| jobs::build_train(cx, 0, n));
     }
     if let Some(g) = flag("--build") {
         let (t, c) = b.build(&g, 0.05);

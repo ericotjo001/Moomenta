@@ -5,13 +5,12 @@ use crate::memory::{human, Mem};
 use crate::cortex::{Cortex, Power};
 use crate::model::{self, Model};
 use crate::sam::Cfg;
-use crate::{drills, env, linalg, ollama, sam, store, teacher};
+use crate::{env, linalg, ollama, sam, store, teacher};
 use appinfo::paths;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
 pub type Log<'a> = &'a mut dyn FnMut(&str);
-pub type Stop<'a> = &'a mut dyn FnMut() -> bool;
 
 /// `<main folder>/ws/` — the workspace for environments.
 pub fn ws_dir() -> PathBuf {
@@ -114,52 +113,11 @@ pub fn save(b: &mut Brain, log: Log) {
     }
 }
 
-pub fn learn(b: &mut Brain, steps: Option<u64>, stop: Stop, log: Log) {
-    if b.env.is_none() {
-        log("open an environment first");
-        return;
-    }
-    log(&format!("learning from '{}'…", b.env_name));
-    b.learn(steps, &mut *stop, |s| log(s));
-    log(&format!("stopped. {}", b.status_line(0.0)));
-    save(b, log);
-}
-
-pub fn teach(b: &mut Brain, st: &store::Settings, rounds: u32, stop: Stop, log: Log) {
+pub fn teach(cx: &mut crate::shared::Ctx, st: &store::Settings, from: usize, total: usize) {
     let ol = ollama::Ollama::new(&st.ollama_url, &st.ollama_model);
-    log(&format!("teaching up to {} rounds with {}", rounds, st.ollama_model));
-    teacher::teach(b, &ol, rounds, st.lessons, st.target, stop, log);
-    save(b, log);
-}
-
-/// Built-in reasoning drills: sums by counting up step by step (or answer-only, for comparison).
-pub fn drill(b: &mut Brain, rounds: usize, steps: bool, stop: Stop, log: Log) {
-    for r in 1..=rounds {
-        let t = drills::text(steps, 400, &mut b.rng);
-        let l = b.lm_train(&t, 1);
-        let (tr, ho) = drills::quiz(b);
-        log(&format!("drill round {}: loss {:.3} · sums right: drilled pairs {:.0}%, never-seen pairs {:.0}%", r, l, tr * 100.0, ho * 100.0));
-        if stop() {
-            break;
-        }
-    }
-    save(b, log);
-}
-
-pub fn practice(b: &mut Brain, rounds: usize, stop: Stop, log: Log) {
-    let (s0, r0) = b.practice_exam(200, 7);
-    log(&format!("self-practice (rewards it checks itself) · before: sums {:.0}%, repeat-back {:.0}%", s0 * 100.0, r0 * 100.0));
-    for r in 1..=rounds {
-        let reward = b.practice(100, 8);
-        let (s, p) = b.practice_exam(200, 7);
-        let (tr, ho) = drills::quiz(b);
-        log(&format!("round {}: mean reward {:.2} · sums {:.0}%, repeat-back {:.0}% · word sums: drilled {:.0}%, never-drilled {:.0}%",
-                     r, reward, s * 100.0, p * 100.0, tr * 100.0, ho * 100.0));
-        if stop() {
-            break;
-        }
-    }
-    save(b, log);
+    cx.log(&format!("teaching rounds {}–{} with {}", from + 1, total, st.ollama_model));
+    teacher::teach(cx, &ol, from, total, st.lessons, st.target);
+    crate::jobs::save(cx);
 }
 
 /// Everything the UI shows about a loaded model.
@@ -231,20 +189,4 @@ pub fn reset_all(log: Log) -> Result<(), String> {
     let _ = std::fs::remove_file(paths::states_dir().join("environments.cfg"));
     log("reset: all models, all ws/ environments and the curriculum were deleted (settings kept)");
     Ok(())
-}
-
-/// Blob Builders training: lessons + rewarded practice, then a quiz on trained and held-out goals.
-pub fn build_train(b: &mut Brain, rounds: usize, stop: Stop, log: Log) {
-    log("Blob Builders: learning to build (lessons, then practice rewarded by overlap with the target shape)");
-    for r in 1..=rounds {
-        let t = std::time::Instant::now();
-        let (loss, reward) = b.build_round(300, 20, 6);
-        let [tr, np, ns] = b.build_quiz(30);
-        log(&format!("  build round {}: loss {:.3} · reward {:.2} · exact builds: trained {:.0}%, new places {:.0}%, new sizes {:.0}% (overlap {:.0}/{:.0}/{:.0}%) ({:.0}s)",
-                     r, loss, reward, tr.1 * 100.0, np.1 * 100.0, ns.1 * 100.0, tr.0 * 100.0, np.0 * 100.0, ns.0 * 100.0, t.elapsed().as_secs_f64()));
-        if stop() {
-            break;
-        }
-    }
-    save(b, log);
 }

@@ -90,14 +90,29 @@ function render() {
     sel.value = "medium";
   });
   $("resetBtn").disabled = !!busy;
+  renderProgress();
 
-  // welcome vs tabs
-  const noModel = !m && !busy;
-  $("welcome").hidden = !noModel;
-  document.querySelectorAll("main > section.tab:not(#welcome)").forEach((s) => (s.hidden = noModel || s.id !== "tab-" + tab));
-  if (noModel) renderWelcome();
-  document.querySelectorAll("#trainBuildBtn,#learnBtn,#teachBtn,#drillBtn,#practBtn,#quizBtn,#envUse,#defaultEnvBtn,#chatSend,#welcomeCreate")
+  // welcome (first run, no models at all) vs tabs
+  const noModel = !m && !busy, firstRun = noModel && !S.models.length;
+  $("welcome").hidden = !firstRun;
+  document.querySelectorAll("main > section.tab:not(#welcome)").forEach((s) => (s.hidden = firstRun || s.id !== "tab-" + tab));
+  if (firstRun) renderWelcome();
+  // one job at a time, but the model stays usable while it runs (chat, search, builds)
+  document.querySelectorAll("#trainBuildBtn,#learnBtn,#teachBtn,#drillBtn,#practBtn,#quizBtn,#envUse,#defaultEnvBtn,#welcomeCreate")
     .forEach((b) => (b.disabled = !!busy));
+  const ready = !!m && busy !== "loading model" && busy !== "resetting";
+  $("chatSend").disabled = $("chatIn").disabled = !ready;
+  const cur = m ? m.name : "";
+  if (render.model !== cur) { render.model = cur; $("msgs").innerHTML = '<div class="empty" id="chatEmpty"></div>'; }
+  const empty = $("chatEmpty");
+  if (empty) empty.textContent = ready ? "Say hello. Moomenta answers with its own model only — nothing is sent anywhere."
+    : busy === "loading model" ? "Opening the model…" : "Choose a model";
+  $("chatIn").placeholder = ready ? (busy ? `Type a message… (it keeps ${busy} meanwhile)` : "Type a message…") : "Choose a model first";
+  const r = S.resume;
+  $("resumeBar").hidden = !r || !m;
+  if (r && m) $("resumeText").textContent = r.total
+    ? `Unfinished: ${r.label}, ${r.done} of ${r.total} rounds done (saved). Pick up where it stopped?`
+    : `It was ${r.label} when Moomenta closed. Continue?`;
 
   if (tab === "blobs") Blobs.init();
   if (tab === "env") renderEnv();
@@ -133,6 +148,29 @@ $("newModelBtn").onclick = () => { $("newName").value = ""; $("newDlg").showModa
 $("newDlg").addEventListener("close", () => { if ($("newDlg").returnValue === "ok") createModel($("newName").value.trim(), $("newSize").value); });
 $("modelSel").onchange = (e) => { const n = e.target.value; if (n) act("/api/model", { name: n, new: false }, "Loading " + n + "…"); };
 $("stopBtn").onclick = () => act("/api/stop", {}, "Stopping after the current step…");
+$("resumeBtn").onclick = () => act("/api/resume", {}, "Resuming…");
+$("resumeForget").onclick = () => act("/api/forget_resume", {});
+
+function dur(s) {
+  if (s == null || !isFinite(s)) return "";
+  if (s < 60) return Math.max(1, Math.round(s)) + " s";
+  if (s < 3600) return Math.round(s / 60) + " min";
+  return (s / 3600).toFixed(1) + " h";
+}
+function renderProgress() {
+  const p = S.progress, busy = S.busy, box = $("prog");
+  box.hidden = !busy || !p;
+  if (box.hidden) return;
+  box.classList.toggle("open", !p.total);
+  if (p.total) {
+    $("progFill").style.width = (p.fraction * 100).toFixed(1) + "%";
+    const unit = busy === "learning" ? "steps" : "rounds";
+    $("progText").textContent = `${Math.floor(p.done)} / ${p.total} ${unit} · ${Math.round(p.fraction * 100)}%` + (p.eta != null ? ` · ~${dur(p.eta)} left` : "");
+  } else {
+    $("progFill").style.width = "";
+    $("progText").textContent = `${Math.floor(p.done).toLocaleString()} steps · ${dur(p.elapsed)}`;
+  }
+}
 
 // ---------- chat ----------
 $("chatForm").onsubmit = async (e) => {
@@ -276,7 +314,7 @@ $("resetBtn").onclick = () => { $("resetIn").value = ""; $("resetDlg").showModal
 $("resetDlg").addEventListener("close", async () => {
   if ($("resetDlg").returnValue !== "ok") return;
   if ($("resetIn").value.trim() !== "DELETE") return toast("Not deleted — type DELETE to confirm");
-  if (await act("/api/reset", { confirm: "DELETE" }, "Deleting everything…")) { $("msgs").innerHTML = ""; show("chat"); }
+  if (await act("/api/reset", { confirm: "DELETE" }, "Deleting everything…")) { show("chat"); }
 });
 $("saveBtn").onclick = () => act("/api/save", {}, "Saved");
 $("openModelsBtn").onclick = () => act("/api/folder", { which: "models" });

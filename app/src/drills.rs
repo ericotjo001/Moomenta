@@ -56,15 +56,14 @@ pub fn final_number(reply: &str) -> Option<usize> {
     crate::vocab::tokenize(reply).iter().rev().find_map(|w| NUM.iter().position(|n| n == w).or_else(|| w.parse::<usize>().ok()))
 }
 
-/// Quiz: accuracy on (trained pairs, held-out pairs), nearly greedy replies.
-pub fn quiz(b: &mut crate::agent::Brain) -> (f32, f32) {
-    let (mut tr, mut ho, mut ntr, mut nho) = (0.0, 0.0, 0, 0);
-    for a in 0..10 {
-        for c in 0..10 {
-            let r = b.chat_with_temp(&question(a, c), 0.05);
-            let ok = (final_number(&r) == Some(a + c)) as u8 as f32;
-            if held_out(a, c) { ho += ok; nho += 1 } else { tr += ok; ntr += 1 }
-        }
+/// One row of the quiz (first number `a`, nearly greedy replies): adds
+/// (drilled right, drilled asked, never-seen right, never-seen asked).
+pub fn quiz_row(b: &mut crate::agent::Brain, a: usize, acc: &mut [f32; 4]) {
+    for c in 0..10 {
+        let r = b.chat_with_temp(&question(a, c), 0.05);
+        let ok = (final_number(&r) == Some(a + c)) as u8 as f32;
+        let i = if held_out(a, c) { 2 } else { 0 };
+        acc[i] += ok;
+        acc[i + 1] += 1.0;
     }
-    (tr / ntr as f32, ho / nho as f32)
 }

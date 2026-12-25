@@ -147,3 +147,14 @@ dialog::backdrop { background: rgba(10,14,22,.45); }
 .col .lbl { font-size: 13px; margin: 4px 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .col small { color: var(--muted); font-size: 12px; }
 .col .fill { position: absolute; left: 0; bottom: 0; height: 3px; background: linear-gradient(90deg, var(--accent), #9775fa); }
+
+.model-pick { align-items: center; }
+.model-pick .cur { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.prog { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.prog .bar { flex: 0 0 180px; height: 8px; border-radius: 99px; background: rgba(127,127,127,.2); overflow: hidden; }
+.prog .bar > div { height: 100%; width: 0; background: var(--accent); border-radius: 99px; transition: width .4s; }
+.prog.open .bar > div { width: 30% !important; animation: slide 1.4s ease-in-out infinite; }
+@keyframes slide { from { margin-left: -30%; } to { margin-left: 100%; } }
+.resume { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+.resume span { flex: 1; }
+.msgs .empty.choose { font-size: 18px; }

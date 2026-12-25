@@ -90,6 +90,7 @@ pub fn serve(app: App) {
     println!("Close this window to quit Moomenta.");
     open_browser(&url);
     let app = Arc::new(Mutex::new(app));
+    crate::api::autoload(&app);
     for s in listener.incoming().flatten() {
         let a = app.clone();
         std::thread::spawn(move || handle(s, a, port));

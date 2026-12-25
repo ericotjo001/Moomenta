@@ -10,7 +10,7 @@ use crate::train;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 pub struct Entry {
     pub file: Arc<str>,
@@ -141,18 +141,13 @@ impl Brain {
         self.model.bytes() + self.core.bytes() + self.index.bytes() + files
     }
 
-    /// Learn until `steps` are done or `stop()` says so. `report` gets a status line now and then.
-    pub fn learn(&mut self, steps: Option<u64>, mut stop: impl FnMut() -> bool, mut report: impl FnMut(&str)) {
+    /// Up to `n` learning steps on the environment (one short burst of a job). Returns the
+    /// number of steps done: 0 means the folder has nothing to learn from right now.
+    pub fn learn_steps(&mut self, n: usize) -> usize {
         let dim = self.model.enc.inp;
-        let start = self.model.steps;
-        let mut tick = Instant::now() - Duration::from_secs(10);
-        let mut rate_t = (Instant::now(), start);
-        loop {
-            if stop() || steps.is_some_and(|n| self.model.steps - start >= n) {
-                break;
-            }
-            self.sync_env();
-            let Some(env) = self.env.as_mut() else { report("no environment"); return };
+        self.sync_env();
+        for k in 0..n {
+            let Some(env) = self.env.as_mut() else { return k };
             let mut picks = Vec::with_capacity(self.batch);
             for _ in 0..self.batch * 4 {
                 if picks.len() == self.batch {
@@ -162,17 +157,8 @@ impl Brain {
                     picks.push(p);
                 }
             }
-            if tick.elapsed() >= Duration::from_secs(2) {
-                self.rebalance();
-                let (t0, s0) = rate_t;
-                let rate = (self.model.steps - s0) as f64 / t0.elapsed().as_secs_f64().max(1e-3);
-                rate_t = (Instant::now(), self.model.steps);
-                report(&self.status_line(rate));
-                tick = Instant::now();
-            }
             if picks.len() < 2 {
-                std::thread::sleep(Duration::from_millis(300)); // empty / vanished folder: wait for it
-                continue;
+                return k; // empty / vanished folder
             }
             let batch: Vec<train::Sample> = picks.iter_mut().map(|p| std::mem::replace(&mut p.sample, train::Sample { ctx: vec![], tgt: vec![], rel: 0 })).collect();
             let out = train::step(&mut self.model, &batch, self.threads);
@@ -186,6 +172,7 @@ impl Brain {
                 self.index.insert(Entry { file: p.file, offset: p.offset, preview: p.preview, z }, &mut self.rng);
             }
         }
+        n
     }
 
     pub fn status_line(&self, rate: f64) -> String {

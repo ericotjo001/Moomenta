@@ -106,3 +106,54 @@ pub fn settings() -> Settings {
     }
     s
 }
+
+/// An unfinished job of a model (`states/models/<name>/job.cfg`), so it can be resumed later.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Unfinished {
+    pub kind: String,
+    pub done: u64,
+    pub total: u64,
+}
+
+fn job_file(name: &str) -> PathBuf {
+    models_dir().join(name).join("job.cfg")
+}
+
+pub fn unfinished(name: &str) -> Option<Unfinished> {
+    let c = config::load(&job_file(name));
+    let num = |k: &str| c.get(k).and_then(|v| v.parse().ok()).unwrap_or(0);
+    Some(Unfinished { kind: c.get("kind")?.clone(), done: num("done"), total: num("total") })
+}
+
+pub fn set_unfinished(name: &str, u: Option<&Unfinished>) {
+    match u {
+        Some(u) => {
+            let mut c = std::collections::BTreeMap::new();
+            c.insert("kind".to_string(), u.kind.clone());
+            c.insert("done".to_string(), u.done.to_string());
+            c.insert("total".to_string(), u.total.to_string());
+            let _ = config::save(&job_file(name), &c);
+        }
+        None => {
+            let _ = std::fs::remove_file(job_file(name));
+        }
+    }
+}
+
+fn last_file() -> PathBuf {
+    paths::states_dir().join("last.cfg")
+}
+
+/// The model that was open last time (loaded again when the app starts).
+pub fn last_model() -> Option<String> {
+    config::load(&last_file()).get("model").cloned().filter(|n| list_models().contains(n))
+}
+
+pub fn set_last_model(name: Option<&str>) {
+    let mut c = config::load(&last_file());
+    match name {
+        Some(n) => c.insert("model".into(), n.into()),
+        None => c.remove("model"),
+    };
+    let _ = config::save(&last_file(), &c);
+}

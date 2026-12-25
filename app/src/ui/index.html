@@ -10,10 +10,12 @@
 <header class="top">
   <div class="brand"><span class="logo">MO</span><div><b>Moomenta</b><small id="ver"></small></div></div>
   <div class="model-pick">
+    <label for="modelSel" class="cur">Current model</label>
     <select id="modelSel" title="Load a model"></select>
     <button class="ghost" id="newModelBtn">+ New model</button>
   </div>
   <div class="status">
+    <div id="prog" class="prog" hidden><span id="progText"></span><div class="bar"><div id="progFill"></div></div></div>
     <span class="pill" id="busyPill"><span class="dot"></span><span id="busyText">Idle</span></span>
     <button class="danger small" id="stopBtn" hidden>Stop</button>
   </div>
@@ -32,6 +34,11 @@
   </nav>
 
   <main id="main">
+    <div id="resumeBar" class="card resume" hidden>
+      <span id="resumeText"></span>
+      <button id="resumeBtn">Resume</button>
+      <button class="ghost small" id="resumeForget">Dismiss</button>
+    </div>
     <!-- shown when no model is loaded -->
     <section id="welcome" class="tab card hero" hidden>
       <h1>Welcome to Moomenta</h1>
@@ -49,7 +56,7 @@
     <section id="tab-chat" class="tab">
       <div class="chat card">
         <div id="msgs" class="msgs">
-          <div class="empty">Say hello. Moomenta answers with its own model only — nothing is sent anywhere.</div>
+          <div class="empty" id="chatEmpty">Choose a model</div>
         </div>
         <form id="chatForm" class="composer">
           <input id="chatIn" placeholder="Type a message…" autocomplete="off">
