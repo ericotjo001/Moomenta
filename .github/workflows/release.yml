@@ -1,0 +1,44 @@
+# Builds the program + setup for every OS and assembles <NAME>-<VERSION>.zip.
+# Run it from the Actions tab (workflow_dispatch) or by pushing a tag "v-*".
+name: release
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v-*"]
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: macos-latest,   target: aarch64-apple-darwin }
+          - { os: macos-latest,   target: x86_64-apple-darwin }
+          # older Ubuntu = older glibc = the binary runs on more Linux versions
+          - { os: ubuntu-22.04,   target: x86_64-unknown-linux-gnu }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add ${{ matrix.target }}
+      - run: cargo xtask build --target ${{ matrix.target }} --out out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.target }}
+          path: out/
+
+  zip:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: collected
+          pattern: bin-*
+          merge-multiple: true
+      - run: cargo xtask release --no-build --collect collected
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-zip
+          path: dist/*.zip

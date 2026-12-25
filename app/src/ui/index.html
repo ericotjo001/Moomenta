@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moomenta</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo">MO</span><div><b>Moomenta</b><small id="ver"></small></div></div>
+  <div class="model-pick">
+    <select id="modelSel" title="Load a model"></select>
+    <button class="ghost" id="newModelBtn">+ New model</button>
+  </div>
+  <div class="status">
+    <span class="pill" id="busyPill"><span class="dot"></span><span id="busyText">Idle</span></span>
+    <button class="danger small" id="stopBtn" hidden>Stop</button>
+  </div>
+</header>
+
+<div class="shell">
+  <nav class="side" id="nav">
+    <button data-tab="chat" class="active"><span>💬</span>Chat</button>
+    <button data-tab="blobs"><span>🟣</span>Blob Builders</button>
+    <button data-tab="env"><span>📁</span>Environment</button>
+    <button data-tab="teach"><span>🎓</span>Teacher</button>
+    <button data-tab="reason"><span>🧮</span>Reasoning</button>
+    <button data-tab="search"><span>🔎</span>Search</button>
+    <button data-tab="status"><span>📊</span>Status</button>
+    <button data-tab="settings"><span>⚙️</span>Settings</button>
+  </nav>
+
+  <main id="main">
+    <!-- shown when no model is loaded -->
+    <section id="welcome" class="tab card hero" hidden>
+      <h1>Welcome to Moomenta</h1>
+      <p>A learning AI that runs only on your CPU. Create a model, drop files into its environment
+        folder, and let it learn — from your files, from a teacher, and from its own practice.</p>
+      <div class="row">
+        <input id="welcomeName" placeholder="model name, e.g. xyz" maxlength="24">
+        <select id="welcomeSize" class="sizeSel"></select>
+        <button id="welcomeCreate">Create model</button>
+      </div>
+      <p class="hint">Its environment folder will be <code id="welcomeEnv">ws/&lt;name&gt;-env</code> inside the Moomenta folder.</p>
+      <div id="welcomeList"></div>
+    </section>
+
+    <section id="tab-chat" class="tab">
+      <div class="chat card">
+        <div id="msgs" class="msgs">
+          <div class="empty">Say hello. Moomenta answers with its own model only — nothing is sent anywhere.</div>
+        </div>
+        <form id="chatForm" class="composer">
+          <input id="chatIn" placeholder="Type a message…" autocomplete="off">
+          <button id="chatSend">Send</button>
+        </form>
+      </div>
+    </section>
+
+    <section id="tab-blobs" class="tab" hidden>
+      <div class="blobs-wrap">
+        <div class="card stage">
+          <canvas id="world" width="1520" height="1000"></canvas>
+          <div class="stage-foot">
+            <span id="bScore" class="badge" hidden></span>
+            <label class="inline check"><input type="checkbox" id="showTarget" checked> show target</label>
+            <button class="ghost small" id="replayBtn">↻ Replay</button>
+          </div>
+        </div>
+        <div class="side-col">
+          <div class="card">
+            <h2>Goal</h2>
+            <div class="goal-pick">
+              <select id="gShape"></select><select id="gSize"></select>
+              <span class="hint">at</span><select id="gX"></select><select id="gZ"></select>
+            </div>
+            <input id="goalIn" class="full">
+            <button id="buildBtn" class="full">Build it</button>
+            <p class="hint">Moomenta writes the blobs' moves on its own; the program only checks the result.
+              Type any goal — unknown ones show what it imagines.</p>
+            <div id="bReply" class="reply" hidden></div>
+          </div>
+          <div class="card">
+            <h2>Export</h2>
+            <div class="row wrap"><button id="exportBtn">⬇ Export .obj</button><button class="ghost" id="openExports">Open exports folder</button></div>
+            <p class="hint">Blender: File → Import → Wavefront (.obj). One colour per blob.</p>
+          </div>
+          <div class="card">
+            <h2>Teach the blobs</h2>
+            <p class="hint">Lessons made by the program, then practice rewarded by how well each build
+              matches its target. About 5 s per round; ~15 rounds to build well.</p>
+            <div class="row"><label class="inline">Rounds <input id="buildN" type="number" value="15" min="1"></label>
+              <button id="trainBuildBtn">▶ Train</button></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-env" class="tab" hidden>
+      <div class="grid2">
+        <div class="card">
+          <h2>Current environment</h2>
+          <div id="envInfo" class="kv"></div>
+          <div class="row wrap">
+            <button id="learnBtn">▶ Start learning</button>
+            <button class="ghost" id="openEnvBtn">Open folder</button>
+            <button class="ghost" id="defaultEnvBtn">Use default</button>
+          </div>
+          <p class="hint">Any files work: text, code, notes, documents. Add or delete files whenever you like — it keeps watching.</p>
+        </div>
+        <div class="card">
+          <h2>Switch environment</h2>
+          <div class="row"><input id="envPath" placeholder="folder path, e.g. C:\Users\me\Notes"><button id="envUse">Use</button></div>
+          <div id="envList" class="list"></div>
+          <button class="ghost small" id="openWsBtn">Open the ws folder</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Where it looks next <small>(most surprising files)</small></h2>
+        <div id="surprise" class="list"></div>
+      </div>
+    </section>
+
+    <section id="tab-teach" class="tab" hidden>
+      <div class="grid2">
+        <div class="card">
+          <h2>Teacher (Ollama)</h2>
+          <p class="hint">A local Ollama model writes lessons, tests Moomenta and grades its answers.
+            It is only a teacher: Moomenta always answers on its own.</p>
+          <label>Teacher model <input id="olModel"></label>
+          <label>Ollama address <input id="olUrl"></label>
+          <div class="row"><label class="inline">Rounds <input id="teachN" type="number" value="10" min="1"></label>
+            <button id="teachBtn">▶ Start teaching</button></div>
+          <p class="hint">Needs Ollama running: <code>ollama pull gemma4</code> once, then keep Ollama open.</p>
+        </div>
+        <div class="card">
+          <h2>Progress</h2>
+          <div class="stat-row">
+            <div class="stat"><b id="tRound">0</b><span>rounds</span></div>
+            <div class="stat"><b id="tLevel">1/8</b><span>level</span></div>
+            <div class="stat"><b id="tScore">–</b><span>last score</span></div>
+          </div>
+          <div class="bar"><div id="tBar"></div></div>
+          <p id="tWeak" class="hint"></p>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-reason" class="tab" hidden>
+      <div class="grid2">
+        <div class="card">
+          <h2>Reasoning drills</h2>
+          <p class="hint">Built-in lessons that teach sums step by step (“start three. one four, two five… answer
+            seven.”), so the skill carries over to sums it never saw.</p>
+          <div class="row"><label class="inline">Rounds <input id="drillN" type="number" value="5" min="1"></label>
+            <button id="drillBtn">▶ Drill</button></div>
+        </div>
+        <div class="card">
+          <h2>Self-practice</h2>
+          <p class="hint">Moomenta makes tasks it can check itself, tries several answers and learns from what
+            worked — no teacher, no human.</p>
+          <div class="row"><label class="inline">Rounds <input id="practN" type="number" value="5" min="1"></label>
+            <button id="practBtn">▶ Practise</button></div>
+          <button class="ghost small" id="quizBtn">Quick sum quiz</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-search" class="tab" hidden>
+      <div class="card">
+        <div class="seg" id="searchMode">
+          <button data-mode="ask" class="active">Find by meaning</button>
+          <button data-mode="imagine">Imagine a file</button>
+        </div>
+        <form id="searchForm" class="row">
+          <input id="searchIn" placeholder="Words to find, e.g. weather tomorrow">
+          <button>Search</button>
+        </form>
+        <div id="results" class="list"></div>
+      </div>
+    </section>
+
+    <section id="tab-status" class="tab" hidden>
+      <div class="card">
+        <h2>Memory</h2>
+        <div class="meter"><div id="memUse"></div><div id="memCache"></div></div>
+        <p id="memText" class="hint"></p>
+      </div>
+      <div class="card">
+        <h2>Cortex <small>— learning modules (columns), Thousand Brains style</small></h2>
+        <p class="hint">Each column is a small, complete learner with its own files. Only the column that matches
+          new material learns it; only the few that match a question answer it, and they vote. New topics start
+          new columns, so old skills are not overwritten.</p>
+        <div class="stat-row" id="cxStats"></div>
+        <div id="cxCols" class="cols"></div>
+      </div>
+      <div class="cards" id="statCards"></div>
+    </section>
+
+    <section id="tab-settings" class="tab" hidden>
+      <div class="card">
+        <h2>Settings</h2>
+        <div class="form">
+          <label>Memory share <small>(max 0.5 = half of available RAM)</small><input id="sMem" type="number" step="0.05" min="0.05" max="0.5"></label>
+          <label>Power <small>(low: few cores, learns only what is new · full: all cores, re-learns more)</small>
+            <select id="sPower"><option value="low">Low</option><option value="balanced">Balanced</option><option value="full">Full</option></select></label>
+          <label>Most columns <small>(learning modules a model may grow)</small><input id="sCols" type="number" min="1" max="64"></label>
+          <label>CPU threads <small>(0 = set by power)</small><input id="sThreads" type="number" min="0"></label>
+          <label>Lessons per teaching round <input id="sLessons" type="number" min="1"></label>
+          <label>Target score (0–10) <input id="sTarget" type="number" step="0.5" min="0" max="10"></label>
+        </div>
+        <div class="row"><button id="saveSettings">Save settings</button>
+          <span class="hint">Memory and size settings apply to the next model you create or load.</span></div>
+      </div>
+      <div class="card row wrap">
+        <button class="ghost" id="saveBtn">Save model now</button>
+        <button class="ghost" id="openModelsBtn">Open models folder</button>
+        <button class="danger" id="quitBtn">Quit Moomenta</button>
+      </div>
+      <div class="card danger-zone">
+        <h2>Reset everything</h2>
+        <p class="hint">Deletes <b>all models</b>, the whole <code>ws</code> folder (every default environment and the
+          files in it) and the teacher's lessons. Folders you picked outside <code>ws</code> are only forgotten, never deleted.
+          Settings are kept.</p>
+        <button class="danger" id="resetBtn">Reset everything…</button>
+      </div>
+    </section>
+  </main>
+
+  <aside class="log card">
+    <div class="log-head"><b>Activity</b><button class="ghost small" id="clearLog">Clear</button></div>
+    <div id="log"></div>
+  </aside>
+</div>
+
+<dialog id="newDlg">
+  <form method="dialog" class="dlg">
+    <h2>New model</h2>
+    <input id="newName" placeholder="name, e.g. xyz" maxlength="24">
+    <p class="hint">Letters, digits, - and _. Its environment will be <code>ws/&lt;name&gt;-env</code>.</p>
+    <label>Size <select id="newSize" class="sizeSel"></select></label>
+    <p class="hint">Every size uses about the same CPU per word — only a few rows are touched each time.
+      Bigger sizes can store more and use more disk as they learn (tables are sparse: only learned rows take space).</p>
+    <div class="row end"><button value="cancel" class="ghost">Cancel</button><button value="ok" id="newOk">Create</button></div>
+  </form>
+</dialog>
+<dialog id="resetDlg">
+  <form method="dialog" class="dlg">
+    <h2>Delete all models and environments?</h2>
+    <p class="hint">This cannot be undone. Type <b>DELETE</b> to confirm.</p>
+    <input id="resetIn" autocomplete="off">
+    <div class="row end"><button value="cancel" class="ghost">Cancel</button><button value="ok" class="danger">Delete everything</button></div>
+  </form>
+</dialog>
+<div id="toast" hidden></div>
+<script src="/app.js"></script>
+</body>
+</html>

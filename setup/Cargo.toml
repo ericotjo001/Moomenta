@@ -1,0 +1,9 @@
+[package]
+name = "setup"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+# std only: setup must build anywhere, fast, with no system libraries.
+[dependencies]
+appinfo = { path = "../appinfo" }

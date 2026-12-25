@@ -1,0 +1,12 @@
+[workspace]
+members = ["appinfo", "app", "setup", "xtask"]
+resolver = "2"
+
+[workspace.package]
+edition = "2021"
+publish = false
+
+[profile.release]
+opt-level = 3
+strip = true
+lto = "thin"

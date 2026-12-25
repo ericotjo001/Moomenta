@@ -1,0 +1,12 @@
+/target
+/dist
+states/*
+!states/README.txt
+# launchers made by setup (<NAME>-<label>.*)
+*.app/
+*.desktop
+/*.sh
+/*.bat
+/*.lnk
+/ws
+/exports
