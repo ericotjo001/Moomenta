@@ -12,7 +12,7 @@ pub struct PieceLoss {
     pub unknown: usize,
 }
 
-type Pos = (Vec<(u32, f32)>, usize, u32, Vec<(usize, u32)>);
+type Pos = (Vec<(u32, f32)>, usize, u32, Vec<(usize, u32)>, Vec<crate::recall::Cand>);
 
 impl Sam {
     /// Positions to score in `text`: words of every line that is not a "User:" line (the
@@ -30,13 +30,13 @@ impl Sam {
                     if y == UNK {
                         unk += 1;
                     } else {
-                        out.push((self.feats(&prev, &bag), zs.len() - 1, y, copyhead::slots(&prev, &bag)));
+                        out.push((self.feats(&prev, &bag), zs.len() - 1, y, copyhead::slots(&prev, &bag), self.cands(&prev, &bag)));
                     }
                 }
                 prev.push(y);
             }
-            if prev.len() > 256 {
-                prev.drain(..prev.len() - 64);
+            if prev.len() > 2 * crate::recall::WINDOW {
+                prev.drain(..prev.len() - crate::recall::WINDOW);
             }
             bag = ids;
             zs.push(embed(line));
@@ -46,7 +46,7 @@ impl Sam {
 
     fn nll_at(&self, p: &Pos, zs: &[Vec<f32>]) -> f32 {
         let f = self.forward(&p.0, &zs[p.1]);
-        let boost = self.copy.boosts(&f.hn.0, &p.3);
+        let boost = self.boosts(&f.hn.0, &p.3, &p.4);
         crate::sam_out::nll(&self.o, &self.c, self.cfg.d, self.vocab.len(), &f.hn.0, p.2, &boost)
     }
 
@@ -65,20 +65,21 @@ impl Sam {
         })
     }
 
-    /// How well this core agrees with `reply` as the answer to `user` (mean nats per word;
-    /// a word it does not know costs as much as a blind guess plus a bit).
-    pub fn reply_loss(&self, user: &str, reply: &str, embed: &dyn Fn(&str) -> Vec<f32>) -> f32 {
+    /// How well this core agrees with `reply` as the answer to `user` after the earlier turns
+    /// `history` (mean nats per word; a word it does not know costs a blind guess plus a bit).
+    pub fn reply_loss(&self, history: &str, user: &str, reply: &str, embed: &dyn Fn(&str) -> Vec<f32>) -> f32 {
         let line = format!("User: {}", user.trim());
         let bag = self.vocab.lookup(&line);
         let zs = vec![embed(&line)];
-        let mut prev = bag.clone();
+        let mut prev = self.history_ids(history);
+        prev.extend(&bag);
         prev.push(NL);
         prev.extend(self.vocab.lookup("Bot:"));
         let blind = (self.vocab.len().max(2) as f32).ln() + 3.0;
         let ids = self.vocab.lookup(reply.trim());
         let mut tot = 0.0;
         for &y in ids.iter().chain(std::iter::once(&NL)) {
-            tot += if y == UNK { blind } else { self.nll_at(&(self.feats(&prev, &bag), 0, y, copyhead::slots(&prev, &bag)), &zs) };
+            tot += if y == UNK { blind } else { self.nll_at(&(self.feats(&prev, &bag), 0, y, copyhead::slots(&prev, &bag), self.cands(&prev, &bag)), &zs) };
             prev.push(y);
         }
         tot / (ids.len() + 1) as f32
@@ -97,12 +98,12 @@ impl Sam {
             let ids = self.vocab.lookup(line);
             for &y in ids.iter().chain(std::iter::once(&NL)) {
                 if y != UNK {
-                    out.push((self.feats(&prev, &bag), zs.len() - 1, y, copyhead::slots(&prev, &bag)));
+                    out.push((self.feats(&prev, &bag), zs.len() - 1, y, copyhead::slots(&prev, &bag), self.cands(&prev, &bag)));
                 }
                 prev.push(y);
             }
-            if prev.len() > 256 {
-                prev.drain(..prev.len() - 64);
+            if prev.len() > 2 * crate::recall::WINDOW {
+                prev.drain(..prev.len() - crate::recall::WINDOW);
             }
             bag = ids;
             zs.push(embed(line));

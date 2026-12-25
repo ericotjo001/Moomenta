@@ -15,6 +15,7 @@ mod model;
 mod ollama;
 mod pkm;
 mod rl;
+mod recall;
 mod router;
 mod rowstore;
 mod sam;
@@ -51,7 +52,7 @@ fn main() {
     println!("{} {}  [{}]  — CPU-only learning agent", NAME, VERSION, config::label());
     let headless = ["--learn", "--ask", "--imagine", "--teach", "--chat", "--train-file", "--eval-file", "--practice", "--drills", "--build-train", "--build", "--seed", "--seed-dump"]
         .iter().any(|k| flag(k).is_some())
-        || args.iter().any(|a| a == "--sum-quiz");
+        || args.iter().any(|a| a == "--sum-quiz" || a == "--recall-quiz");
     if !headless {
         web::serve(api::App::new(st));
         return;
@@ -126,6 +127,11 @@ fn main() {
     }
     if let Some(n) = flag("--seed").and_then(|s| s.parse::<usize>().ok()) {
         b = run(b, &mut |cx| jobs::seed(cx, 0, n));
+    }
+    if args.iter().any(|a| a == "--recall-quiz") {
+        let mut r = vec![];
+        b = run(b, &mut |cx| r = jobs::recall_quiz(cx));
+        println!("recall quiz: {}", r.iter().map(|(g, a)| format!("gap {}: {:.0}%", g, a * 100.0)).collect::<Vec<_>>().join(" · "));
     }
     if let Some(f) = flag("--seed-dump") {
         let _ = std::fs::write(&f, seed::text(2000, &mut linalg::Rng::from_time()));

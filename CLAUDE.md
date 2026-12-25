@@ -23,6 +23,12 @@ Console program (`CONSOLE = true`) that serves a local web UI (127.0.0.1 only), 
   vocabulary and dense layers (feature table folded to the smaller size); only routed skills
   (drills, builds, train-file) start new columns. Saving writes only changed columns
   (`Column.dirty`); round jobs save every ~4 min via `jobs::Checkpoint` (`Ctx.mark` → resume record).
+- `recall.rs` long-range recall pointer over the last `WINDOW` (1024) words: value-free match
+  features (induction "…X Y … X → Y", question words before an earlier word, echo, age) → logit
+  boost `th·f + wg·h`. Weights start at 0 (old models unchanged); saved in `CMSAM003` (loader reads
+  001/002, recall then starts at 0). Chat keeps `Brain.convo` (≈800 words; `/api/newchat` clears);
+  `ask_once` answers without it (exams). Known lines stay as **context** when skipped
+  (`Sam::train_masked`). Env MOOMENTA_NO_RECALL switches it off (experiments only).
 - `agent.rs` Brain (learn steps, curiosity, memory index, ask/imagine)
 - `model.rs` encoder / EMA target (lazy per-row EMA) / predictor, save/load
 - `train.rs` batch step: threaded forward/backward, variance anti-collapse, sparse SGD
@@ -45,9 +51,9 @@ Console program (`CONSOLE = true`) that serves a local web UI (127.0.0.1 only), 
   `Sam::reinforce` — plain policy gradient collapsed, see EXPERIMENTS.md); teacher grades of
   Moomenta's own tries are rewards too (teacher.rs).
 - Reasoning: `drills.rs` (step-by-step sums, held-out pairs, quiz), `copyhead.rs` (output pointer);
-  match + word-order features in `Sam::feats`. Save/load in `sam_io.rs` (`CMSAM002`, reads 001).
+  match + word-order features in `Sam::feats`. Save/load in `sam_io.rs` (`CMSAM003`, reads 001/002).
   Env MOOMENTA_NO_ORDER / MOOMENTA_NO_MATCH switch features off for experiments only.
-- Core files: `core.bin` magic `CMSAM002` (loader also reads `CMSAM001`), `core.cfg`, `mem-<layer>.bin`. Defaults lr 0.002 dense,
+- Core files: `core.bin` magic `CMSAM003` (loader also reads `CMSAM001`/`002`), `core.cfg`, `mem-<layer>.bin`. Defaults lr 0.002 dense,
   lr_v 0.5 memory (see EXPERIMENTS.md; env MOOMENTA_LR / MOOMENTA_LRV override for experiments).
 - Blob Builders: `blocks.rs` (shapes, relative-move build language, parse, reward = IoU, lessons,
   quiz on trained / new places / new sizes, OBJ+MTL export to `exports/`, hidden faces removed,

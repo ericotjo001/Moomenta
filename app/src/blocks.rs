@@ -213,7 +213,7 @@ impl Brain {
         let mut rng = Rng::new(self.rng.next_u64());
         self.model.flush();
         let embed = embedder(&self.model);
-        let r = self.core.answer(goal, &embed, &mut rng, MAX_WORDS, temp);
+        let r = self.core.answer("", goal, &embed, &mut rng, MAX_WORDS, temp);
         let text = self.core.decode(&r);
         let (x, z) = start_of(goal);
         let c = parse_build(&text, x, z);

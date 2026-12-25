@@ -240,3 +240,34 @@ pub fn seed(cx: &mut Ctx, from: usize, total: usize) {
     }
     ck.finish(cx);
 }
+
+/// Memory quiz: conversations with a fact, `gap` other exchanges, then a question about the fact
+/// (fixed seeds, 40 per gap). Returns (gap, share answered right) for gaps 1–40 (40 ≈ 600 words).
+pub fn recall_quiz(cx: &mut Ctx) -> Vec<(usize, f32)> {
+    let mut out = Vec::new();
+    for gap in [1usize, 4, 8, 20, 40] {
+        let mut rng = Rng::new(7_000 + gap as u64);
+        let mut right = 0;
+        for _ in 0..40 {
+            let d = crate::seed::long_dialogue(&mut rng, gap);
+            let lines: Vec<&str> = d.lines().collect();
+            let (hist, qa) = lines.split_at(lines.len() - 2);
+            let q = qa[0].trim_start_matches("User:").trim();
+            let key = qa[1].trim_end_matches('.').rsplit(' ').next().unwrap_or("").to_lowercase();
+            let history = hist.join("\n");
+            let reply = cx.sh.step(|b| {
+                b.model.flush();
+                let (tgt, dim) = (&b.model.tgt, b.model.enc.inp);
+                let embed = |s: &str| tgt.embed(&crate::features::from_bytes(s.as_bytes(), dim));
+                let mut r = Rng::new(1);
+                let a = b.core.answer(&history, q, &embed, &mut r, 20, 0.05);
+                b.core.decode(&a)
+            }).unwrap_or_default();
+            if crate::vocab::tokenize(&reply).contains(&key) {
+                right += 1;
+            }
+        }
+        out.push((gap, right as f32 / 40.0));
+    }
+    out
+}

@@ -149,3 +149,26 @@ What we learned on the way:
   columns, every ~4 minutes: 103 s.
 - About 8% of the test's answer words are not in the generator's ~370-word vocabulary; they account
   for about a third of the remaining loss. Broader vocabulary is the next lever.
+
+## Longer context: the recall pointer (v-1-8)
+Before, the core saw the current and previous line plus a fading trace of ~32 words, and chat sent
+no earlier turns at all. Now chat keeps the conversation (≈800 words) and a recall pointer looks back
+over up to 1024 words (induction "…X Y … X → Y" and "question words before an earlier word", with
+value-free features, so it works for names it never saw). Its weights start at zero.
+
+Reusing trained parameters: a model trained with v-1-7 (file format CMSAM002, 6 fast-start rounds)
+was loaded by the new version — hand-written test unchanged (answers 2.19 → 2.19) — and trained 4
+more fast-start rounds that now include long-range conversations (a fact, 1–8 other exchanges, a
+question about it). Memory quiz: 40 conversations per gap, values from pools of 20–40 names/words.
+
+| | gap 1 | gap 4 | gap 8 | gap 20 | gap 40 (~600 words) | hand-written test |
+|---|---|---|---|---|---|---|
+| v-1-7 model as loaded | 0% | 0% | 0% | – | – | 2.19 |
+| + 4 rounds, recall on | **100%** | **100%** | **98%** | **92%** | **88%** | 2.20 |
+| + 4 rounds, recall off (same data) | 8% | 8% | 8% | – | – | 2.30 |
+
+It was trained on gaps up to 8 only, yet holds up to 40. Training speed is the same with or without
+recall (27 s per round; the long conversations themselves make rounds slower than before).
+Also needed: when learning skips pieces it already knows, they now stay in the text as context
+(`train_masked`), otherwise the fact at the start of a conversation would be cut away.
+Limits: it recalls a word that was said; it does not yet reason over several remembered facts.

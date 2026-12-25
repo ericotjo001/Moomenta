@@ -175,9 +175,63 @@ fn exchange(r: &mut Rng) -> String {
     }
 }
 
-/// `n` dialogues (each one to three exchanges), separated by blank lines.
+// Values for long-range facts: many, so the answer has to be recalled, not memorised.
+const PEOPLE: [&str; 40] = ["Pedro", "Aiko", "Lukas", "Zara", "Ivan", "Chloe", "Tariq", "Elena", "Kofi", "Hana", "Marco", "Ines", "Dmitri", "Amara",
+    "Felix", "Rosa", "Kenji", "Freya", "Malik", "Lucia", "Oskar", "Naomi", "Arjun", "Greta", "Hugo", "Soraya", "Bruno", "Mei", "Tomas", "Leila",
+    "Victor", "Ayla", "Rafael", "Ingrid", "Samir", "Clara", "Matteo", "Esme", "Joaquin", "Priya"];
+const PETS: [&str; 24] = ["Max", "Bella", "Coco", "Rocky", "Luna", "Milo", "Daisy", "Oscar", "Pepper", "Ziggy", "Biscuit", "Shadow",
+    "Nala", "Teddy", "Mango", "Pixel", "Willow", "Bingo", "Toffee", "Ruby", "Simba", "Pebble", "Gizmo", "Honey"];
+const CITIES: [&str; 20] = ["Paris", "Tokyo", "Lima", "Oslo", "Cairo", "Rome", "Seoul", "Dublin", "Quito", "Nairobi", "Lisbon", "Hanoi",
+    "Vienna", "Accra", "Madrid", "Berlin", "Toronto", "Sydney", "Mumbai", "Prague"];
+const SECRET: [&str; 20] = ["banana", "rocket", "pillow", "garden", "candle", "river", "button", "dragon", "violin", "pepper", "window",
+    "turtle", "orange", "ladder", "silver", "magnet", "cookie", "anchor", "puzzle", "meadow"];
+
+/// A long-range fact: (statement, reply, question, answer).
+fn fact(r: &mut Rng) -> [String; 4] {
+    let (p, pet, a, c, city, w) = (pick(r, &PEOPLE), pick(r, &PETS), ANIMALS[r.below(5)].0, pick(r, &COLORS), pick(r, &CITIES), pick(r, &SECRET));
+    match r.below(5) {
+        0 => [format!("My name is {p}."), format!("Nice to meet you, {p}!"), "What is my name?".into(), format!("Your name is {p}.")],
+        1 => [format!("I have a {a} called {pet}."), format!("{pet} is a nice name for a {a}."), format!("What is my {a} called?"), format!("Your {a} is called {pet}.")],
+        2 => [format!("My favorite color is {c}."), format!("{} is a nice color.", cap(c)), "What is my favorite color?".into(), format!("Your favorite color is {c}.")],
+        3 => [format!("I live in {city}."), format!("{city} sounds nice."), "Where do I live?".into(), format!("You live in {city}.")],
+        _ => [format!("Please remember the word {w}."), format!("Okay, I will remember {w}."), "What word did I ask you to remember?".into(), format!("You asked me to remember {w}.")],
+    }
+}
+
+/// A conversation that needs long-range memory: a fact, `gap` unrelated exchanges, then a
+/// question about the fact (sometimes two facts, asked in either order).
+pub fn long_dialogue(r: &mut Rng, gap: usize) -> String {
+    let mut facts = vec![fact(r)];
+    if r.below(3) == 0 {
+        let f = fact(r);
+        if f[2] != facts[0][2] {
+            facts.push(f);
+        }
+    }
+    let mut out = String::new();
+    for f in &facts {
+        out.push_str(&format!("User: {}\nBot: {}\n", f[0], f[1]));
+    }
+    let mut n = 0;
+    while n < gap {
+        let e = exchange(r);
+        if !e.contains("my name") && !e.contains("My name") && !e.contains(" has a ") {
+            out.push_str(&e); // (no other names or owned things in between: the question must be clear)
+            n += 1;
+        }
+    }
+    let k = r.below(facts.len());
+    out.push_str(&format!("User: {}\nBot: {}\n", facts[k][2], facts[k][3]));
+    out
+}
+
+/// `n` dialogues separated by blank lines: mostly one to three exchanges, about a third are
+/// long-range conversations (a fact, up to 8 other exchanges, a question about the fact).
 pub fn text(n: usize, rng: &mut Rng) -> String {
-    (0..n).map(|_| (0..1 + rng.below(3)).map(|_| exchange(rng)).collect::<String>()).collect::<Vec<_>>().join("\n")
+    (0..n)
+        .map(|_| if rng.below(3) == 0 { let g = 1 + rng.below(8); long_dialogue(rng, g) } else { (0..1 + rng.below(3)).map(|_| exchange(rng)).collect::<String>() })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[cfg(test)]

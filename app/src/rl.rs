@@ -118,7 +118,7 @@ impl Brain {
         let mut rng = Rng::new(self.rng.next_u64());
         self.model.flush();
         let embed = embedder(&self.model);
-        let r = self.core.answer(q, &embed, &mut rng, 48, temp);
+        let r = self.core.answer("", q, &embed, &mut rng, 48, temp);
         self.core.decode(&r)
     }
 }

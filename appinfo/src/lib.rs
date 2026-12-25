@@ -8,7 +8,7 @@ pub mod paths;
 /// Folder `<NAME>-<label>`, launchers, window class. Letters/digits only.
 pub const NAME: &str = "Moomenta";
 /// `<NAME>-v-<main>-<n>`: bump `<n>` per release; `<main>` only when asked.
-pub const VERSION: &str = "v-1-7";
+pub const VERSION: &str = "v-1-8";
 /// Linux .desktop `Comment=`.
 pub const DESCRIPTION: &str = "CPU-only, low-power modular learning agent that explores any folder";
 /// File name of the program binary (without .exe) = `[[bin]] name` in app/Cargo.toml.

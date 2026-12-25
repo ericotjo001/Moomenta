@@ -17,7 +17,7 @@ impl Sam {
         let tmp = path.with_extension("tmp");
         {
             let mut w = BufWriter::new(fs::File::create(&tmp)?);
-            w.write_all(b"CMSAM002")?;
+            w.write_all(b"CMSAM003")?;
             for x in [self.zd, self.vocab.len()] {
                 w.write_all(&(x as u32).to_le_bytes())?;
             }
@@ -31,6 +31,8 @@ impl Sam {
                 arrs.push(&m.wq);
                 arrs.push(&m.keys);
             }
+            arrs.push(&self.recall.th);
+            arrs.push(&self.recall.wg);
             let mut buf = Vec::with_capacity(1 << 20);
             for a in arrs {
                 for ch in a.chunks(1 << 18) {
@@ -51,9 +53,11 @@ impl Sam {
         let mut r = BufReader::new(fs::File::open(dir.join("core.bin"))?);
         let mut m = [0u8; 8];
         r.read_exact(&mut m)?;
-        // CMSAM001 = before the copy head (it then starts fresh)
+        // CMSAM001 = before the copy head, 002 = before recall (those parts then start fresh;
+        // everything else learned is kept)
         let v1 = &m == b"CMSAM001";
-        if !v1 && &m != b"CMSAM002" {
+        let v3 = &m == b"CMSAM003";
+        if !v1 && !v3 && &m != b"CMSAM002" {
             return Err(bad());
         }
         let mut u = [0u8; 4];
@@ -85,6 +89,10 @@ impl Sam {
         for m in s.mems.iter_mut() {
             arrs.push(&mut m.wq);
             arrs.push(&mut m.keys);
+        }
+        if v3 {
+            arrs.push(&mut s.recall.th);
+            arrs.push(&mut s.recall.wg);
         }
         for a in arrs {
             let mut buf = vec![0u8; a.len() * 4];

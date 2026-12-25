@@ -9,6 +9,7 @@
 //! or compute. Training touches only the rows it used. Threads: examples in parallel, the
 //! output layer split by rows (no locks), the huge tables behind 64 lock shards.
 use crate::copyhead::{self, Copy};
+use crate::recall::{self, Cand, Recall};
 use crate::linalg::{axpy, dot, Rng};
 use crate::pkm::{self, Pkm};
 use crate::vocab::{Vocab, NL, UNK};
@@ -62,6 +63,8 @@ pub struct Sam {
     pub mems: Vec<Pkm>,
     pub(crate) o: Vec<f32>,
     pub copy: Copy,
+    /// long-range recall pointer over the conversation (recall.rs)
+    pub recall: Recall,
     pub(crate) c: Vec<f32>,
     pub tokens_seen: u64,
     pub lr: f32,
@@ -70,6 +73,8 @@ pub struct Sam {
     pub ordered: bool,
     /// Use match (copy/compare) features (off only for experiments).
     pub matching: bool,
+    /// Use the recall pointer (off only for experiments: MOOMENTA_NO_RECALL).
+    pub recalling: bool,
 }
 
 struct Ex {
@@ -78,6 +83,8 @@ struct Ex {
     y: u32,
     /// copyable (slot, word) pairs at this position
     sl: Vec<(usize, u32)>,
+    /// recall candidates at this position
+    rc: Vec<Cand>,
     /// 1.0 = imitate; in reward learning, the advantage (+ more likely, − less likely).
     w: f32,
 }
@@ -125,6 +132,7 @@ impl Sam {
         self.o.clone_from(&from.o);
         self.c.clone_from(&from.c);
         self.copy = from.copy.clone();
+        self.recall = from.recall.clone();
         self.wz.clone_from(&from.wz);
         self.b.clone_from(&from.b);
         // features index rows by hash % size (a power of two): a smaller table is the bigger one
@@ -159,12 +167,14 @@ impl Sam {
             mems,
             o: (0..cfg.vocab * d).map(|_| r.normal() * 0.01).collect(),
             copy: Copy::new(d, &mut r),
+            recall: Recall::new(d),
             c: vec![0.0; cfg.vocab],
             tokens_seen: 0,
             lr: std::env::var("MOOMENTA_LR").ok().and_then(|v| v.parse().ok()).unwrap_or(0.002),
             lr_v: std::env::var("MOOMENTA_LRV").ok().and_then(|v| v.parse().ok()).unwrap_or(0.5),
             ordered: std::env::var("MOOMENTA_NO_ORDER").is_err(),
             matching: std::env::var("MOOMENTA_NO_MATCH").is_err(),
+            recalling: std::env::var("MOOMENTA_NO_RECALL").is_err(),
         })
     }
 
@@ -254,6 +264,36 @@ impl Sam {
         f
     }
 
+    /// Recall candidates after `prev` answering `bag` (role words are never offered).
+    pub(crate) fn cands(&self, prev: &[u32], bag: &[u32]) -> Vec<Cand> {
+        if !self.recalling {
+            return vec![];
+        }
+        let roles: Vec<u32> = self.vocab.lookup("user bot").into_iter().filter(|&t| t != UNK).collect();
+        recall::candidates(prev, bag, &roles)
+    }
+
+    /// Output boosts of the copy head and the recall pointer.
+    pub(crate) fn boosts(&self, h: &[f32], sl: &[(usize, u32)], rc: &[Cand]) -> Vec<(u32, f32)> {
+        let mut b = self.copy.boosts(h, sl);
+        b.extend(self.recall.boosts(h, rc));
+        b
+    }
+
+    /// Word ids of earlier conversation turns ("User: …" / "Bot: …" lines), newest last,
+    /// at most the recall window.
+    pub(crate) fn history_ids(&self, history: &str) -> Vec<u32> {
+        let mut v = vec![NL];
+        for line in history.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            v.extend(self.vocab.lookup(line));
+            v.push(NL);
+        }
+        if v.len() > recall::WINDOW {
+            v.drain(..v.len() - recall::WINDOW);
+        }
+        v
+    }
+
     pub(crate) fn forward(&self, f: &[(u32, f32)], z: &[f32]) -> Fwd {
         let d = self.cfg.d;
         let mut h = self.b.clone();
@@ -275,21 +315,24 @@ impl Sam {
         Fwd { h0, ys, caches, hn: rms(&h) }
     }
 
-    fn examples(&mut self, text: &str, grow: bool, embed: &dyn Fn(&str) -> Vec<f32>, zs: &mut Vec<Vec<f32>>) -> Vec<Ex> {
+    /// Training positions of `text`. `learn[i]` false: line i (of the non-empty lines) is only
+    /// read as context, not learned (it is already known), so the context stays complete.
+    fn examples(&mut self, text: &str, grow: bool, embed: &dyn Fn(&str) -> Vec<f32>, zs: &mut Vec<Vec<f32>>, learn: Option<&[bool]>) -> Vec<Ex> {
         let mut out = Vec::new();
         let mut prev: Vec<u32> = vec![NL];
         let mut bag: Vec<u32> = vec![];
         zs.push(vec![0.0; self.zd]);
-        for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
-            let ids = self.vocab.encode(line, grow);
+        for (li, line) in text.lines().map(str::trim).filter(|l| !l.is_empty()).enumerate() {
+            let ids = self.vocab.encode(line, grow && learn.is_none_or(|m| m.get(li).copied().unwrap_or(true)));
+            let on = learn.is_none_or(|m| m.get(li).copied().unwrap_or(true));
             for &y in ids.iter().chain(std::iter::once(&NL)) {
-                if y != UNK {
-                    out.push(Ex { f: self.feats(&prev, &bag), z: zs.len() - 1, y, sl: copyhead::slots(&prev, &bag), w: 1.0 });
+                if on && y != UNK {
+                    out.push(Ex { f: self.feats(&prev, &bag), z: zs.len() - 1, y, sl: copyhead::slots(&prev, &bag), rc: self.cands(&prev, &bag), w: 1.0 });
                 }
                 prev.push(y);
             }
-            if prev.len() > 256 {
-                prev.drain(..prev.len() - 64);
+            if prev.len() > 2 * recall::WINDOW {
+                prev.drain(..prev.len() - recall::WINDOW);
             }
             bag = ids;
             zs.push(embed(line));
@@ -298,9 +341,11 @@ impl Sam {
     }
 
     /// Learn from text (`epochs` passes). Returns average loss (nats per word).
-    pub fn train_text(&mut self, text: &str, epochs: usize, threads: usize, embed: &dyn Fn(&str) -> Vec<f32>, rng: &mut Rng) -> f32 {
+    /// Learn from text (`epochs` passes); lines whose `learn` flag is false are only read as
+    /// context. Returns average loss (nats per word).
+    pub fn train_masked(&mut self, text: &str, learn: Option<&[bool]>, epochs: usize, threads: usize, embed: &dyn Fn(&str) -> Vec<f32>, rng: &mut Rng) -> f32 {
         let mut zs = Vec::new();
-        let mut ex = self.examples(text, true, embed, &mut zs);
+        let mut ex = self.examples(text, true, embed, &mut zs, learn);
         let (mut tot, mut n) = (0.0, 0usize);
         for _ in 0..epochs {
             for i in (1..ex.len()).rev() {
@@ -335,13 +380,17 @@ impl Sam {
         // 2) output layer, split by vocabulary rows
         let hs: Vec<&Vec<f32>> = fw.iter().map(|f| &f.hn.0).collect();
         let ys: Vec<(u32, f32)> = batch.iter().map(|e| (e.y, e.w)).collect();
-        let extra: Vec<Vec<(u32, f32)>> = batch.iter().zip(&hs).map(|(e, h)| self.copy.boosts(h, &e.sl)).collect();
+        let extra: Vec<Vec<(u32, f32)>> = batch.iter().zip(&hs).map(|(e, h)| self.boosts(h, &e.sl, &e.rc)).collect();
         let (loss, mut dhn, gx) = crate::sam_out::step(&mut self.o, &mut self.c, self.cfg.d, self.vocab.len(), &hs, &ys, &extra, self.lr, threads);
         let (mut dwc, mut dbc) = (vec![0.0; self.copy.wc.len()], vec![0.0; self.copy.bc.len()]);
+        let (mut dth, mut dwg) = (vec![0.0; recall::F], vec![0.0; self.cfg.d]);
         for ((e, h), (g, dh)) in batch.iter().zip(&hs).zip(gx.iter().zip(dhn.iter_mut())) {
-            self.copy.backward(h, &e.sl, g, &mut dwc, &mut dbc, dh);
+            let (gc, gr) = g.split_at(e.sl.len());
+            self.copy.backward(h, &e.sl, gc, &mut dwc, &mut dbc, dh);
+            self.recall.backward(h, &e.rc, gr, &mut dth, &mut dwg, dh);
         }
         self.copy.apply(&dwc, &dbc, self.lr * 5.0);
+        self.recall.apply(&dth, &dwg, self.lr * 5.0);
         // 3) backward through the memories, examples in parallel
         let (lr_v, nl) = (self.lr_v, self.mems.len());
         let results: Vec<(Vec<pkm::Grad>, Vec<Vec<f32>>)> = {
@@ -391,18 +440,20 @@ impl Sam {
         loss
     }
 
-    /// Sample a reply to a user line: word ids (ending with <nl> if it finished).
-    pub fn generate(&self, user: &str, embed: &dyn Fn(&str) -> Vec<f32>, rng: &mut Rng, max: usize, temp: f32) -> Vec<u32> {
+    /// Sample a reply to a user line, after the earlier turns in `history` ("User: …" /
+    /// "Bot: …" lines; may be empty): word ids (ending with <nl> if it finished).
+    pub fn generate(&self, history: &str, user: &str, embed: &dyn Fn(&str) -> Vec<f32>, rng: &mut Rng, max: usize, temp: f32) -> Vec<u32> {
         let line = format!("User: {}", user.trim());
         let bag = self.vocab.lookup(&line);
         let z = embed(&line);
-        let mut prev = bag.clone();
+        let mut prev = self.history_ids(history);
+        prev.extend(&bag);
         prev.push(NL);
         prev.extend(self.vocab.lookup("Bot:"));
         let start = prev.len();
         for _ in 0..max {
             let f = self.forward(&self.feats(&prev, &bag), &z);
-            let boost = self.copy.boosts(&f.hn.0, &copyhead::slots(&prev, &bag));
+            let boost = self.boosts(&f.hn.0, &copyhead::slots(&prev, &bag), &self.cands(&prev, &bag));
             let pick = crate::sam_out::sample(&self.o, &self.c, self.cfg.d, &self.vocab, &f.hn.0, &prev[start..], rng, temp, &boost);
             prev.push(pick);
             if pick == NL {
@@ -432,7 +483,7 @@ impl Sam {
             prev.push(NL);
             prev.extend(self.vocab.encode("Bot:", false));
             for &y in ids {
-                ex.push(Ex { f: self.feats(&prev, &bag), z: 0, y, sl: copyhead::slots(&prev, &bag), w: adv.clamp(-1.0, 1.0) });
+                ex.push(Ex { f: self.feats(&prev, &bag), z: 0, y, sl: copyhead::slots(&prev, &bag), rc: self.cands(&prev, &bag), w: adv.clamp(-1.0, 1.0) });
                 prev.push(y);
             }
         }

@@ -101,11 +101,11 @@ function render() {
   document.querySelectorAll("#trainBuildBtn,#learnBtn,#teachBtn,#seedBtn,#drillBtn,#practBtn,#quizBtn,#envUse,#defaultEnvBtn,#welcomeCreate")
     .forEach((b) => (b.disabled = !!busy));
   const ready = !!m && busy !== "loading model" && busy !== "resetting";
-  $("chatSend").disabled = $("chatIn").disabled = !ready;
+  $("chatSend").disabled = $("chatIn").disabled = $("newChat").disabled = !ready;
   const cur = m ? m.name : "";
   if (render.model !== cur) { render.model = cur; $("msgs").innerHTML = '<div class="empty" id="chatEmpty"></div>'; }
   const empty = $("chatEmpty");
-  if (empty) empty.textContent = ready ? "Say hello. Moomenta answers with its own model only — nothing is sent anywhere."
+  if (empty) empty.textContent = ready ? "Say hello. Moomenta answers with its own model only and remembers this conversation (about 800 words) — New conversation starts over."
     : busy === "loading model" ? "Opening the model…" : "Choose a model";
   $("chatIn").placeholder = ready ? (busy ? `Type a message… (it keeps ${busy} meanwhile)` : "Type a message…") : "Choose a model first";
   const r = S.resume;
@@ -187,6 +187,10 @@ $("chatForm").onsubmit = async (e) => {
     bot.appendChild(el("span", "meta", `${Math.round(r.wps)} words/s`));
   } catch (err) { bot.textContent = err.message; bot.classList.add("meta"); }
   box.scrollTop = box.scrollHeight;
+};
+
+$("newChat").onclick = async () => {
+  if (await act("/api/newchat", {})) $("msgs").innerHTML = '<div class="empty" id="chatEmpty">New conversation. Moomenta remembers what you say here (about the last 800 words).</div>';
 };
 
 // ---------- environment ----------

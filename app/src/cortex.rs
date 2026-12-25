@@ -274,16 +274,20 @@ impl Cortex {
             let fresh = col.sam.tokens_seen == 0;
             let refs: Vec<&str> = ps.iter().map(String::as_str).collect();
             let ls: Vec<PieceLoss> = if fresh { vec![] } else { col.sam.losses(&refs, embed, threads) };
-            let mut keep = Vec::new();
+            // known pieces are not learned again, but stay as context (long-range recall needs
+            // what was said earlier, even if that part is already known)
+            let mut learn: Vec<bool> = Vec::new();
+            let mut any = false;
             for (i, p) in ps.iter().enumerate() {
                 let known = ls.get(i).is_some_and(|l| l.unknown == 0 && l.n > 0 && l.mean < self.power.skip);
                 let words = p.split_whitespace().count() as u64;
-                if known { self.stats.skipped += words } else { self.stats.learned += words; keep.push(p.as_str()) }
+                if known { self.stats.skipped += words } else { self.stats.learned += words; any = true }
+                learn.extend(p.lines().filter(|l| !l.trim().is_empty()).map(|_| !known));
             }
-            if keep.is_empty() {
+            if !any {
                 break; // the column knows it all: no more passes needed
             }
-            let l = col.sam.train_text(&keep.join("\n"), 1, threads, embed, rng);
+            let l = col.sam.train_masked(&ps.join("\n"), Some(&learn), 1, threads, embed, rng);
             col.dirty.set(true);
             col.loss = if col.loss.is_finite() { col.loss * 0.8 + l * 0.2 } else { l };
             tot += l;
@@ -297,16 +301,18 @@ impl Cortex {
         let w = self.wake(user);
         self.stats.questions += 1;
         self.stats.woken += w.len() as u64;
-        (0..n).map(|i| { let c = w[i % w.len()].0; (c, self.cols[c].sam.generate(user, embed, rng, max, temp)) }).collect()
+        (0..n).map(|i| { let c = w[i % w.len()].0; (c, self.cols[c].sam.generate("", user, embed, rng, max, temp)) }).collect()
     }
 
     /// One answer: every awake column proposes, all of them score every proposal (weighted by
     /// how well they match the question), and the most agreed-on proposal wins.
-    pub fn answer(&mut self, user: &str, embed: Embed, rng: &mut Rng, max: usize, temp: f32) -> Reply {
+    /// The answer to `user` after the earlier turns `history` (may be empty): the awake
+    /// columns each propose one and vote.
+    pub fn answer(&mut self, history: &str, user: &str, embed: Embed, rng: &mut Rng, max: usize, temp: f32) -> Reply {
         let w = self.wake(user);
         self.stats.questions += 1;
         self.stats.woken += w.len() as u64;
-        let props: Vec<Reply> = w.iter().map(|&(c, _)| (c, self.cols[c].sam.generate(user, embed, rng, max, temp))).collect();
+        let props: Vec<Reply> = w.iter().map(|&(c, _)| (c, self.cols[c].sam.generate(history, user, embed, rng, max, temp))).collect();
         if props.len() == 1 {
             return props.into_iter().next().unwrap();
         }
@@ -315,7 +321,7 @@ impl Cortex {
         let mut best = (f32::INFINITY, 0);
         for (pi, p) in props.iter().enumerate() {
             let text = self.decode(p);
-            let score: f32 = w.iter().zip(&weights).map(|(&(c, _), wt)| wt * self.cols[c].sam.reply_loss(user, &text, embed)).sum::<f32>()
+            let score: f32 = w.iter().zip(&weights).map(|(&(c, _), wt)| wt * self.cols[c].sam.reply_loss(history, user, &text, embed)).sum::<f32>()
                 / weights.iter().sum::<f32>();
             if score < best.0 {
                 best = (score, pi);

@@ -175,7 +175,7 @@ fn rounds(cx: &mut Ctx, ol: &Ollama, from: usize, total: usize, lessons: usize, 
         let mut pairs = String::new();
         let mut exam = String::new();
         for (i, q) in qs.iter().enumerate() {
-            let a = sh.step(|b| b.chat(q).0).unwrap_or_default();
+            let a = sh.step(|b| b.ask_once(q)).unwrap_or_default();
             pairs.push_str(&format!("{}. User: {} | Bot: {}\n", i + 1, q, a));
             exam.push_str(&format!("User: {}\nBot: {}\n", q, a));
         }

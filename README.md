@@ -148,6 +148,10 @@ New models are sized to ≤ ¼ of the budget; the rest is the file list and the 
 2. **Lessons from a teacher**: a local Ollama model writes lessons and grades answers.
 3. **Reasoning**: step-by-step sums. Environment, Blob Builders and Search are under *Advanced*.
 
+**It remembers the conversation** (about the last 800 words; *New conversation* starts over): tell
+it your name, your pet's name or a word to remember, and ask later. A small recall pointer looks back
+over the conversation for the answer (see EXPERIMENTS.md). Without anything to recall it may guess.
+
 Be realistic: this is a tiny model learning from scratch on a CPU. It learns short, simple
 exchanges, not open conversation like a large language model.
 

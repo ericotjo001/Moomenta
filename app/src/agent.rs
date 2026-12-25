@@ -76,6 +76,8 @@ pub struct Brain {
     pub batch: usize,
     pub last_loss: f32,
     pub last_spread: f32,
+    /// the chat so far (user, reply), oldest first, kept within the recall window
+    pub convo: Vec<(String, String)>,
     pub(crate) rng: Rng,
 }
 
@@ -94,6 +96,7 @@ impl Brain {
             batch,
             last_loss: f32::NAN,
             last_spread: f32::NAN,
+            convo: Vec::new(),
             rng: Rng::from_time(),
         };
         b.rebalance();
@@ -241,15 +244,29 @@ impl Brain {
         self.core.train_base(text, epochs, self.threads, &embed, &mut self.rng)
     }
 
-    /// Talk: returns (reply, words generated per second).
+    /// One answer without the conversation (exams, tests): nothing is remembered.
+    pub fn ask_once(&mut self, msg: &str) -> String {
+        let keep = std::mem::take(&mut self.convo);
+        let r = self.chat(msg).0;
+        self.convo = keep;
+        r
+    }
+
+    /// Talk, remembering the conversation: returns (reply, words generated per second).
     pub fn chat(&mut self, msg: &str) -> (String, f64) {
         self.model.flush();
         let t = Instant::now();
         let (tgt, dim) = (&self.model.tgt, self.model.enc.inp);
         let embed = |s: &str| tgt.embed(&crate::features::from_bytes(s.as_bytes(), dim));
-        let r = self.core.answer(msg, &embed, &mut self.rng, 60, 0.7);
+        let history: String = self.convo.iter().map(|(u, b)| format!("User: {}\nBot: {}\n", u, b)).collect();
+        let r = self.core.answer(&history, msg, &embed, &mut self.rng, 60, 0.7);
         let words = r.1.len();
-        let r = self.core.decode(&r);
+        let r = restore_case(&self.core.decode(&r), self.convo.iter().map(|(u, _)| u.as_str()).chain([msg]));
+        self.convo.push((msg.trim().to_string(), r.clone()));
+        // keep what fits in the recall window (about 0.8 of it, in words)
+        while self.convo.len() > 1 && self.convo.iter().map(|(u, b)| u.split_whitespace().count() + b.split_whitespace().count() + 4).sum::<usize>() > crate::recall::WINDOW * 4 / 5 {
+            self.convo.remove(0);
+        }
         (r, words as f64 / t.elapsed().as_secs_f64().max(1e-6))
     }
 
@@ -261,5 +278,37 @@ impl Brain {
         let env = self.env.as_ref().map(|e| e.root.to_string_lossy().into_owned()).unwrap_or_default();
         crate::store::save_info(&self.name, &env, self.model.steps);
         Ok(())
+    }
+}
+
+/// The vocabulary is lower case: give words back the capitals the user wrote them with
+/// ("joaquin" → "Joaquin"), using capitalized words that were not at the start of a sentence.
+fn restore_case<'a>(reply: &str, said: impl Iterator<Item = &'a str>) -> String {
+    let mut caps = std::collections::HashMap::new();
+    for line in said {
+        let mut start = true;
+        for w in line.split_whitespace() {
+            let core: String = w.chars().filter(|c| c.is_alphanumeric()).collect();
+            if !start && core.chars().next().is_some_and(char::is_uppercase) {
+                caps.insert(core.to_lowercase(), core.clone());
+            }
+            start = w.ends_with(['.', '!', '?']);
+        }
+    }
+    reply.split(' ').map(|w| {
+        let core: String = w.chars().filter(|c| c.is_alphanumeric()).collect();
+        match caps.get(&core) {
+            Some(c) => w.replacen(&core, c, 1),
+            None => w.to_string(),
+        }
+    }).collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn restores_capitals() {
+        let r = super::restore_case("Your name is joaquin.", ["Hi.", "My name is Joaquin."].into_iter());
+        assert_eq!(r, "Your name is Joaquin.");
     }
 }

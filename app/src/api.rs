@@ -220,6 +220,10 @@ pub fn route(app: &Arc<Mutex<App>>, req: &Req) -> (&'static str, Value) {
             let Some(u) = store::unfinished(&name) else { return err("nothing to resume") };
             job(app, &u.kind, (u.done as usize).min(u.total as usize), u.total as usize)
         }
+        "/api/newchat" => {
+            sh.now(|b| b.convo.clear());
+            ok(json!({ "ok": true }))
+        }
         "/api/forget_resume" => {
             if let Some(name) = model_name(&sh) {
                 store::set_unfinished(&name, None);
