@@ -10,7 +10,14 @@ Console program (`CONSOLE = true`) that serves a local web UI (127.0.0.1 only), 
   `/api/*` needs header `X-Moomenta: 1`), browser/folder opening · `api.rs` JSON API, background jobs
   that own the Brain · `session.rs` shared operations (make_brain, envs, learn/teach/drill/practice,
   status) · `ui/` index.html, style.css, app.js (embedded with include_str!, no build step)
-- `agent.rs` Brain (learn loop, curiosity, memory index, ask/imagine)
+- `shared.rs` the loaded model, shared: jobs take it per short step (`Shared::step`), user requests
+  (`now`: chat, search, builds) go first, so the model stays usable while it trains. **Never hold the
+  model for a whole job, or while waiting for Ollama.** `Ctx` = model + stop + log + progress.
+- `jobs.rs` long jobs in short steps (learn, drills, practice, builds; teacher in teacher.rs). Round
+  jobs take `from`/`total`, save every round and report progress; api.rs keeps a resume record
+  `states/models/<name>/job.cfg` (store::Unfinished) → Resume button. `states/last.cfg` = the model
+  reopened at start-up. Quit stops the running job after its step and keeps its record.
+- `agent.rs` Brain (learn steps, curiosity, memory index, ask/imagine)
 - `model.rs` encoder / EMA target (lazy per-row EMA) / predictor, save/load
 - `train.rs` batch step: threaded forward/backward, variance anti-collapse, sparse SGD
 - `env.rs` folder scanner thread (reservoir sample, tolerant of deletes) + sample making

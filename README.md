@@ -141,6 +141,14 @@ New models are sized to ≤ ¼ of the budget; the rest is the file list and the 
 ## Data
 `states/models/<name>/` (model, core tables, `info.cfg`), `states/environments.cfg`, `ws/` (environments), `exports/` (3D builds).
 
+## Using it while it learns
+- Training never locks you out: chat, search and Blob Builders keep answering while a job runs
+  (the job pauses for a moment between its small steps).
+- The header shows a progress bar with the time left (folder learning, which has no end, shows a
+  step counter).
+- Jobs save after every round. Stop or close Moomenta at any time: the next start reopens the last
+  model and offers **Resume** (e.g. "3 of 10 rounds done").
+
 ## Install (Windows, macOS, Linux)
 1. Download `Moomenta-v-X-Y.zip` from the repository's **Releases** page and unzip it.
 2. Start the installer for your computer:
