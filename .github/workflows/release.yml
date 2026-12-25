@@ -32,9 +32,9 @@ jobs:
       matrix:
         include:
           - { os: windows-latest, target: x86_64-pc-windows-msvc }
-          # both Macs in one job (a second macOS job can wait for a runner until it is cancelled);
-          # the Intel build is cross-compiled on the ARM runner
-          - { os: macos-latest,   target: aarch64-apple-darwin, also: x86_64-apple-darwin }
+          # both Macs in one job on the Intel runner (macOS ARM runners were often not available:
+          # "not acquired … capacity constraints"); the ARM build is cross-compiled
+          - { os: macos-15-intel, target: x86_64-apple-darwin, also: aarch64-apple-darwin }
           # older Ubuntu = older glibc = the binary runs on more Linux versions
           - { os: ubuntu-22.04,   target: x86_64-unknown-linux-gnu }
     runs-on: ${{ matrix.os }}
