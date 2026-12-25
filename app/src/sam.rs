@@ -115,6 +115,30 @@ impl Sam {
         dir.join(format!("mem-{}.bin", l))
     }
 
+    /// Start from another core's language layers (vocabulary, word output, copy head, input
+    /// projection; feature embeddings too when the shapes match). Memory tables stay its own.
+    pub fn inherit(&mut self, from: &Sam) {
+        if from.cfg.d != self.cfg.d || from.zd != self.zd || from.o.len() != self.o.len() {
+            return;
+        }
+        self.vocab = from.vocab.clone();
+        self.o.clone_from(&from.o);
+        self.c.clone_from(&from.c);
+        self.copy = from.copy.clone();
+        self.wz.clone_from(&from.wz);
+        self.b.clone_from(&from.b);
+        // features index rows by hash % size (a power of two): a smaller table is the bigger one
+        // folded, rows that share their low bits averaged (exactly what collisions would merge)
+        let (big, small) = (from.e.len(), self.e.len());
+        if big >= small && big % small == 0 {
+            let k = (big / small) as f32;
+            self.e.iter_mut().for_each(|x| *x = 0.0);
+            for (i, x) in from.e.iter().enumerate() {
+                self.e[i % small] += x / k;
+            }
+        }
+    }
+
     pub fn new(cfg: Cfg, zd: usize, dir: &Path, cache_bytes: u64, seed: u64) -> std::io::Result<Sam> {
         fs::create_dir_all(dir)?;
         let mut r = Rng::new(seed);

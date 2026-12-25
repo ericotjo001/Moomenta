@@ -103,6 +103,12 @@ fn lesson_prompt(level: usize, topic: &str, weak: &str, convs: usize) -> String 
 /// Teaching rounds `from+1..=total` (or until `stop()` / the target score is reached).
 /// The model is taken only while it learns, answers or is rewarded, never while the teacher thinks.
 pub fn teach(cx: &mut Ctx, ol: &Ollama, from: usize, total: usize, lessons: usize, target: f32) {
+    let mut ck = crate::jobs::Checkpoint::new(from);
+    rounds(cx, ol, from, total, lessons, target, &mut ck);
+    ck.finish(cx);
+}
+
+fn rounds(cx: &mut Ctx, ol: &Ollama, from: usize, total: usize, lessons: usize, target: f32, ck: &mut crate::jobs::Checkpoint) {
     let sh = cx.sh;
     if let Err(e) = ol.check() {
         cx.log(&format!("Ollama: {}", e));
@@ -151,14 +157,14 @@ pub fn teach(cx: &mut Ctx, ol: &Ollama, from: usize, total: usize, lessons: usiz
         let mut loss = 0.0;
         for t in &new_text {
             sh.step(|b| b.learn_dialogue(t));
-            loss = crate::jobs::train(cx, t, 3);
+            loss = crate::jobs::train_base(cx, t, 3);
         }
         for t in &replay {
-            crate::jobs::train(cx, t, 1);
+            crate::jobs::train_base(cx, t, 1);
         }
         // keep the reasoning skill alive (replay of built-in drills; see EXPERIMENTS.md)
         let drill = crate::drills::text(true, 100, &mut rng);
-        crate::jobs::train(cx, &drill, 1);
+        crate::jobs::train_base(cx, &drill, 1);
         cx.log(&format!("  learned {} new + {} old lessons in {:.1}s · loss {:.2} (perplexity {:.0}) · vocabulary {} words",
                      new_text.len(), replay.len(), t0.elapsed().as_secs_f64(), loss, loss.exp(), sh.step(|b| b.core.vocab_len()).unwrap_or(0)));
         // 3) exam
@@ -212,7 +218,7 @@ pub fn teach(cx: &mut Ctx, ol: &Ollama, from: usize, total: usize, lessons: usiz
             cx.log(&format!("  ▲ level up → {} ({})", p.level + 1, LEVELS[p.level]));
         }
         save_progress(&p);
-        crate::jobs::save_quiet(cx);
+        ck.round(cx, r);
         cx.prog(r as f64, total as f64);
         if p.level + 1 == LEVELS.len() && p.score >= target {
             cx.log(&format!("target reached: score {:.1} at the top level", p.score));

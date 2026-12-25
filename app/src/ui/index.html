@@ -24,11 +24,13 @@
 <div class="shell">
   <nav class="side" id="nav">
     <button data-tab="chat" class="active"><span>💬</span>Chat</button>
-    <button data-tab="blobs"><span>🟣</span>Blob Builders</button>
-    <button data-tab="env"><span>📁</span>Environment</button>
-    <button data-tab="teach"><span>🎓</span>Teacher</button>
+    <button data-tab="teach"><span>🎓</span>Learn basic</button>
     <button data-tab="reason"><span>🧮</span>Reasoning</button>
+    <div class="nav-h">Advanced</div>
+    <button data-tab="env"><span>📁</span>Environment</button>
+    <button data-tab="blobs"><span>🟣</span>Blob Builders</button>
     <button data-tab="search"><span>🔎</span>Search</button>
+    <div class="nav-h"></div>
     <button data-tab="status"><span>📊</span>Status</button>
     <button data-tab="settings"><span>⚙️</span>Settings</button>
   </nav>
@@ -130,9 +132,17 @@
     </section>
 
     <section id="tab-teach" class="tab" hidden>
+      <div class="card">
+        <h2>1 · Fast start <small class="tag">recommended first · no Ollama needed</small></h2>
+        <p class="hint">Built-in practice conversations made on the fly: greetings, names, feelings, simple facts about
+          the world, short stories with questions, word games. It learns sentence patterns in a few minutes,
+          before the teacher's lessons. Each round is about 1500 short conversations.</p>
+        <div class="row"><label class="inline">Rounds <input id="seedN" type="number" value="6" min="1"></label>
+          <button id="seedBtn">▶ Fast start</button></div>
+      </div>
       <div class="grid2">
         <div class="card">
-          <h2>Teacher (Ollama)</h2>
+          <h2>2 · Lessons from a teacher (Ollama)</h2>
           <p class="hint">A local Ollama model writes lessons, tests Moomenta and grades its answers.
             It is only a teacher: Moomenta always answers on its own.</p>
           <label>Teacher model <input id="olModel"></label>

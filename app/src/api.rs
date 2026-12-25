@@ -20,7 +20,6 @@ struct Prog {
     /// rounds already done when this run started (a resume), for the time left
     base: f64,
     started: Instant,
-    saved: u64,
 }
 
 pub struct App {
@@ -80,7 +79,7 @@ fn start(app: &Arc<Mutex<App>>, kind: &str, need_model: bool, rec: Option<Unfini
     let sh = a.sh.clone();
     let name = if need_model { Some(model_name(&sh).ok_or("create or load a model first")?) } else { None };
     a.busy = Some(kind.to_string());
-    a.prog = rec.as_ref().map(|r| Prog { done: r.done as f64, total: r.total as f64, base: r.done as f64, started: Instant::now(), saved: r.done });
+    a.prog = rec.as_ref().map(|r| Prog { done: r.done as f64, total: r.total as f64, base: r.done as f64, started: Instant::now() });
     a.stop.store(false, Ordering::Relaxed);
     let stop_flag = a.stop.clone();
     drop(a);
@@ -95,23 +94,24 @@ fn start(app: &Arc<Mutex<App>>, kind: &str, need_model: bool, rec: Option<Unfini
             println!("{}", s);
             lock(&app3).push(s);
         };
-        let (name2, mut rec2) = (name.clone(), rec.clone());
         let mut prog = move |done: f64, total: f64| {
             let mut a = lock(&app4);
-            let p = a.prog.get_or_insert(Prog { done, total, base: 0.0, started: Instant::now(), saved: 0 });
+            let p = a.prog.get_or_insert(Prog { done, total, base: 0.0, started: Instant::now() });
             p.done = done;
             p.total = total;
-            let whole = done.floor() as u64;
-            if whole > p.saved {
-                p.saved = whole;
-                if let (Some(n), Some(r)) = (&name2, rec2.as_mut()) {
-                    r.done = r.done.max(whole);
+        };
+        // a save holds `done` rounds: that is where a resume starts
+        let (name2, mut rec2) = (name.clone(), rec.clone());
+        let mut mark = move |done: u64| {
+            if let (Some(n), Some(r)) = (&name2, rec2.as_mut()) {
+                if done > r.done {
+                    r.done = done;
                     store::set_unfinished(n, Some(r));
                 }
             }
         };
         let mut stop = move || stop_flag.load(Ordering::Relaxed);
-        job(&mut Ctx { sh: &sh, stop: &mut stop, log: &mut log, prog: &mut prog });
+        job(&mut Ctx { sh: &sh, stop: &mut stop, log: &mut log, prog: &mut prog, mark: &mut mark });
         let info = sh.now(session::status).unwrap_or(Value::Null);
         let mut a = lock(&app2);
         // finished every round, or folder learning stopped by the user → nothing to resume
@@ -163,7 +163,7 @@ pub fn autoload(app: &Arc<Mutex<App>>) {
 
 /// The label shown while a job runs.
 fn label(kind: &str) -> &'static str {
-    match kind { "learn" => "learning", "teach" => "teaching", "drills" => "reasoning drills", "practice" => "self-practice", "build" => "training builders", _ => "quiz" }
+    match kind { "learn" => "learning", "teach" => "teaching", "drills" => "reasoning drills", "practice" => "self-practice", "build" => "training builders", "seed" => "fast start", _ => "quiz" }
 }
 
 /// Start job `kind`: `total` rounds, `from` of them already done (a resume).
@@ -175,6 +175,7 @@ fn job(app: &Arc<Mutex<App>>, kind: &str, from: usize, total: usize) -> (&'stati
         "drills" => Box::new(move |cx| jobs::drill(cx, from, total, true)),
         "practice" => Box::new(move |cx| jobs::practice(cx, from, total)),
         "build" => Box::new(move |cx| jobs::build_train(cx, from, total)),
+        "seed" => Box::new(move |cx| jobs::seed(cx, from, total)),
         "quiz" => Box::new(|cx| {
             let (t, h) = jobs::sum_quiz(cx);
             cx.log(&format!("sum quiz: drilled pairs {:.0}% right, never-seen pairs {:.0}% right", t * 100.0, h * 100.0));

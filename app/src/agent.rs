@@ -233,6 +233,14 @@ impl Brain {
         self.core.train_text(text, epochs, self.threads, &embed, &mut self.rng)
     }
 
+    /// Fast start: general language into the base column (see Cortex::train_base).
+    pub fn lm_train_base(&mut self, text: &str, epochs: usize) -> f32 {
+        self.model.flush();
+        let (tgt, dim) = (&self.model.tgt, self.model.enc.inp);
+        let embed = |s: &str| tgt.embed(&crate::features::from_bytes(s.as_bytes(), dim));
+        self.core.train_base(text, epochs, self.threads, &embed, &mut self.rng)
+    }
+
     /// Talk: returns (reply, words generated per second).
     pub fn chat(&mut self, msg: &str) -> (String, f64) {
         self.model.flush();

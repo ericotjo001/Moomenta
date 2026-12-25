@@ -64,6 +64,8 @@ pub struct Ctx<'a> {
     pub log: &'a mut dyn FnMut(&str),
     /// (done, total) in the job's units (rounds, steps); total 0 = open-ended.
     pub prog: &'a mut dyn FnMut(f64, f64),
+    /// Called after a save with the number of rounds that save holds (for resuming).
+    pub mark: &'a mut dyn FnMut(u64),
 }
 
 impl Ctx<'_> {

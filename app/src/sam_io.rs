@@ -31,9 +31,12 @@ impl Sam {
                 arrs.push(&m.wq);
                 arrs.push(&m.keys);
             }
+            let mut buf = Vec::with_capacity(1 << 20);
             for a in arrs {
-                for x in a.iter() {
-                    w.write_all(&x.to_le_bytes())?;
+                for ch in a.chunks(1 << 18) {
+                    buf.clear();
+                    buf.extend(ch.iter().flat_map(|x| x.to_le_bytes()));
+                    w.write_all(&buf)?;
                 }
             }
             w.flush()?;

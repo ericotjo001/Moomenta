@@ -9,12 +9,23 @@ use std::time::{Duration, Instant};
 
 /// Train the talking core on `text` in short pieces. Returns the mean loss.
 pub fn train(cx: &mut Ctx, text: &str, epochs: usize) -> f32 {
+    train_on(cx, text, epochs, false)
+}
+
+/// General conversation (teacher lessons) goes into the base column, which every new column
+/// starts from; specific skills (sums, builds) are routed to their own columns. See EXPERIMENTS.md.
+pub fn train_base(cx: &mut Ctx, text: &str, epochs: usize) -> f32 {
+    train_on(cx, text, epochs, true)
+}
+
+/// `base`: into the base column (fast start) instead of the routed one.
+fn train_on(cx: &mut Ctx, text: &str, epochs: usize, base: bool) -> f32 {
     let (mut tot, mut n) = (0.0, 0);
     for p in pieces(text, 1) {
         if cx.stop() {
             break;
         }
-        if let Some(l) = cx.sh.step(|b| b.lm_train(&p, epochs)) {
+        if let Some(l) = cx.sh.step(|b| if base { b.lm_train_base(&p, epochs) } else { b.lm_train(&p, epochs) }) {
             tot += l;
             n += 1;
         }
@@ -22,10 +33,33 @@ pub fn train(cx: &mut Ctx, text: &str, epochs: usize) -> f32 {
     tot / n.max(1) as f32
 }
 
-/// Save without a log line (after every round); only failures are reported.
-pub fn save_quiet(cx: &mut Ctx) {
-    if let Some(Err(e)) = cx.sh.step(|b| b.save_all()) {
-        cx.log(&format!("save failed: {}", e));
+/// Saves a round job now and then (saving a big model takes a while): at most every few
+/// minutes, plus at the end. Each save tells the resume record how many rounds it holds.
+pub struct Checkpoint {
+    last: Instant,
+    done: u64,
+}
+
+impl Checkpoint {
+    pub fn new(from: usize) -> Checkpoint {
+        Checkpoint { last: Instant::now(), done: from as u64 }
+    }
+    /// Round `r` is finished: save if the last save is old enough.
+    pub fn round(&mut self, cx: &mut Ctx, r: usize) {
+        self.done = r as u64;
+        if self.last.elapsed() >= Duration::from_secs(240) {
+            if let Some(Err(e)) = cx.sh.step(|b| b.save_all()) {
+                cx.log(&format!("save failed: {}", e));
+            } else {
+                (cx.mark)(self.done);
+            }
+            self.last = Instant::now();
+        }
+    }
+    /// The job ends (finished or stopped): save with a log line.
+    pub fn finish(self, cx: &mut Ctx) {
+        save(cx);
+        (cx.mark)(self.done);
     }
 }
 
@@ -76,6 +110,7 @@ pub fn sum_quiz(cx: &mut Ctx) -> (f32, f32) {
 
 /// Built-in reasoning drills: sums by counting up step by step (or answer-only, for comparison).
 pub fn drill(cx: &mut Ctx, from: usize, total: usize, steps: bool) {
+    let mut ck = Checkpoint::new(from);
     let mut rng = Rng::from_time();
     for r in from + 1..=total {
         let l = train(cx, &drills::text(steps, 400, &mut rng), 1);
@@ -85,13 +120,13 @@ pub fn drill(cx: &mut Ctx, from: usize, total: usize, steps: bool) {
         cx.prog(r as f64 - 0.3, total as f64);
         let (tr, ho) = sum_quiz(cx);
         cx.log(&format!("drill round {}/{}: loss {:.3} · sums right: drilled pairs {:.0}%, never-seen pairs {:.0}%", r, total, l, tr * 100.0, ho * 100.0));
-        save_quiet(cx);
+        ck.round(cx, r);
         cx.prog(r as f64, total as f64);
         if cx.stop() {
             break;
         }
     }
-    save(cx);
+    ck.finish(cx);
 }
 
 /// Exam on 200 fresh checkable tasks (fixed seed): (sums right, repeat-back right).
@@ -104,6 +139,7 @@ fn practice_exam(cx: &mut Ctx) -> (f32, f32) {
 }
 
 pub fn practice(cx: &mut Ctx, from: usize, total: usize) {
+    let mut ck = Checkpoint::new(from);
     if from == 0 {
         let (s0, r0) = practice_exam(cx);
         cx.log(&format!("self-practice (rewards it checks itself) · before: sums {:.0}%, repeat-back {:.0}%", s0 * 100.0, r0 * 100.0));
@@ -124,10 +160,10 @@ pub fn practice(cx: &mut Ctx, from: usize, total: usize) {
         let (tr, ho) = sum_quiz(cx);
         cx.log(&format!("round {}/{}: mean reward {:.2} · sums {:.0}%, repeat-back {:.0}% · word sums: drilled {:.0}%, never-drilled {:.0}%",
                         r, total, reward, s * 100.0, p * 100.0, tr * 100.0, ho * 100.0));
-        save_quiet(cx);
+        ck.round(cx, r);
         cx.prog(r as f64, total as f64);
     }
-    save(cx);
+    ck.finish(cx);
 }
 
 /// Build quiz on fixed goals: (overlap, exact) for trained goals, new places, new sizes.
@@ -146,6 +182,7 @@ fn build_quiz(cx: &mut Ctx, n: usize) -> [(f32, f32); 3] {
 
 /// Blob Builders training: lessons + rewarded practice, then a quiz on trained and held-out goals.
 pub fn build_train(cx: &mut Ctx, from: usize, total: usize) {
+    let mut ck = Checkpoint::new(from);
     if from == 0 {
         cx.log("Blob Builders: learning to build (lessons, then practice rewarded by overlap with the target shape)");
     }
@@ -168,8 +205,38 @@ pub fn build_train(cx: &mut Ctx, from: usize, total: usize) {
         let [tr, np, ns] = build_quiz(cx, 30);
         cx.log(&format!("  build round {}/{}: loss {:.3} · reward {:.2} · exact builds: trained {:.0}%, new places {:.0}%, new sizes {:.0}% (overlap {:.0}/{:.0}/{:.0}%) ({:.0}s)",
                         r, total, loss, reward, tr.1 * 100.0, np.1 * 100.0, ns.1 * 100.0, tr.0 * 100.0, np.0 * 100.0, ns.0 * 100.0, t.elapsed().as_secs_f64()));
-        save_quiet(cx);
+        ck.round(cx, r);
         cx.prog(r as f64, total as f64);
     }
-    save(cx);
+    ck.finish(cx);
+}
+
+/// Fast start: rounds of built-in generated dialogues (seed.rs). After each round it reports the
+/// answer loss on held-out generated dialogues (fixed seed, never trained on) and one sample reply.
+pub fn seed(cx: &mut Ctx, from: usize, total: usize) {
+    let mut ck = Checkpoint::new(from);
+    if from == 0 {
+        cx.log("fast start: built-in practice dialogues (simple world facts, stories with questions, word-game warm-up)");
+    }
+    let probe = crate::seed::text(150, &mut Rng::new(99_991));
+    let mut rng = Rng::from_time();
+    for r in from + 1..=total {
+        let t = Instant::now();
+        let text = crate::seed::text(1500, &mut rng);
+        cx.sh.step(|b| b.learn_dialogue(&text));
+        let loss = train_on(cx, &text, 1, true);
+        if cx.stop() {
+            break;
+        }
+        let (ans, hello) = cx.sh.step(|b| {
+            b.model.flush();
+            let ans = b.core.eval_answers(&probe, &crate::rl::embedder(&b.model));
+            (ans, b.chat_with_temp("Hello! How are you today?", 0.2))
+        }).unwrap_or_default();
+        cx.log(&format!("fast start round {}/{}: loss {:.3} · new dialogues {:.3} · vocabulary {} · ({:.0}s) · \"Hello! How are you today?\" → {}",
+                        r, total, loss, ans, cx.sh.step(|b| b.core.vocab_len()).unwrap_or(0), t.elapsed().as_secs_f64(), hello));
+        ck.round(cx, r);
+        cx.prog(r as f64, total as f64);
+    }
+    ck.finish(cx);
 }

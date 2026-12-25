@@ -141,6 +141,16 @@ New models are sized to ≤ ¼ of the budget; the rest is the file list and the 
 ## Data
 `states/models/<name>/` (model, core tables, `info.cfg`), `states/environments.cfg`, `ws/` (environments), `exports/` (3D builds).
 
+## Getting it to talk (Learn basic)
+1. **Fast start** (no Ollama needed): built-in practice conversations made on the fly — greetings,
+   names, feelings, simple facts, short stories with questions, word games. A few minutes on a
+   small model and it answers simple things ("What color is grass?" → "Grass is green.").
+2. **Lessons from a teacher**: a local Ollama model writes lessons and grades answers.
+3. **Reasoning**: step-by-step sums. Environment, Blob Builders and Search are under *Advanced*.
+
+Be realistic: this is a tiny model learning from scratch on a CPU. It learns short, simple
+exchanges, not open conversation like a large language model.
+
 ## Using it while it learns
 - Training never locks you out: chat, search and Blob Builders keep answering while a job runs
   (the job pauses for a moment between its small steps).

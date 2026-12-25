@@ -6,6 +6,7 @@ use std::collections::HashMap;
 pub const UNK: u32 = 0;
 pub const NL: u32 = 1;
 
+#[derive(Clone)]
 pub struct Vocab {
     pub words: Vec<String>,
     map: HashMap<String, u32>,

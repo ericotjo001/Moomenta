@@ -51,7 +51,7 @@ async function poll() {
   try {
     const s = await api("/api/state?since=" + since);
     S = s;
-    for (const [i, line] of s.logs) { addLog(line); since = Math.max(since, i); }
+    for (const [i, line] of s.logs) { if (i <= since) continue; addLog(line); since = i; } // two polls can overlap
     render();
   } catch (e) { $("busyText").textContent = "Disconnected"; }
 }
@@ -98,7 +98,7 @@ function render() {
   document.querySelectorAll("main > section.tab:not(#welcome)").forEach((s) => (s.hidden = firstRun || s.id !== "tab-" + tab));
   if (firstRun) renderWelcome();
   // one job at a time, but the model stays usable while it runs (chat, search, builds)
-  document.querySelectorAll("#trainBuildBtn,#learnBtn,#teachBtn,#drillBtn,#practBtn,#quizBtn,#envUse,#defaultEnvBtn,#welcomeCreate")
+  document.querySelectorAll("#trainBuildBtn,#learnBtn,#teachBtn,#seedBtn,#drillBtn,#practBtn,#quizBtn,#envUse,#defaultEnvBtn,#welcomeCreate")
     .forEach((b) => (b.disabled = !!busy));
   const ready = !!m && busy !== "loading model" && busy !== "resetting";
   $("chatSend").disabled = $("chatIn").disabled = !ready;
@@ -233,6 +233,7 @@ function renderTeach() {
   if (document.activeElement !== $("olModel")) $("olModel").value = S.settings.ollama_model;
   if (document.activeElement !== $("olUrl")) $("olUrl").value = S.settings.ollama_url;
 }
+$("seedBtn").onclick = () => act("/api/job", { kind: "seed", n: +$("seedN").value || 6 }, "Fast start running — you can chat meanwhile");
 $("teachBtn").onclick = async () => {
   const s = S.settings;
   if ($("olModel").value !== s.ollama_model || $("olUrl").value !== s.ollama_url)

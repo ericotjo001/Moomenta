@@ -126,3 +126,26 @@ Skipping saves ~35% of the time and 40% of the learning work; the answers get sl
 Replaying the same file twice more: 11.2 s vs 17.6 s per pass, answers 0.148 vs 0.129.
 Open problems: when all columns are used, new topics share the closest one again (forgetting
 returns, more slowly); columns do not yet share knowledge (each learns basic words itself).
+
+## Fast start: generated practice dialogues (v-1-7)
+Small model. Test = 28 hand-written exchanges in wording the generator never uses (answer loss,
+nats/word, lower is better; unknown words cost ln(V)+3). "Lessons" = 45 hand-written Gemma-style
+exchanges (a stand-in for one teacher round; no Ollama in the test machine).
+
+| Training | answer loss |
+|---|---|
+| lessons only, 13 passes | 2.34 – 2.66 |
+| fast start 6 rounds (≈ 2 min) | 2.12 |
+| fast start + lessons ×3 into the base column | **2.03** |
+| fast start + lessons ×13 | 2.04 (no further gain: the lessons are small) |
+| fast start + lessons ×3 routed into new columns (old behaviour) | 3.28 → 2.67 with inherited layers |
+
+What we learned on the way:
+- A "say it backwards" warm-up taught the model to answer greetings backwards ("Today you are how!
+  Hello?") — removed. Repeat / count / first-last word / what comes next stay.
+- Routing the seed by topic split basic English over all 8 columns; general language now trains
+  column 0 (the base), and new columns inherit its vocabulary and layers.
+- Saving every round wrote ~0.9 GB each time (60 s): 6 rounds took 627 s. Saving only changed
+  columns, every ~4 minutes: 103 s.
+- About 8% of the test's answer words are not in the generator's ~370-word vocabulary; they account
+  for about a third of the remaining loss. Broader vocabulary is the next lever.

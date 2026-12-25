@@ -162,3 +162,7 @@ dialog::backdrop { background: rgba(10,14,22,.45); }
 .resume span { flex: 1; }
 .msgs .empty.choose { font-size: 18px; }
 @media (max-width: 1100px) { #tab-chat .chat { height: 70vh; flex: none; } }
+.nav-h { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); padding: 14px 12px 4px; }
+.nav-h:empty { padding: 6px 0 0; border-top: 1px solid var(--line); margin: 8px 12px 0; }
+.tag { font-weight: 500; font-size: 12px; color: var(--accent); background: var(--accent-2); padding: 2px 8px; border-radius: 99px; margin-left: 6px; }
+@media (max-width: 700px) { .nav-h { display: none; } }

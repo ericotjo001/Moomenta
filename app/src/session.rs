@@ -117,7 +117,6 @@ pub fn teach(cx: &mut crate::shared::Ctx, st: &store::Settings, from: usize, tot
     let ol = ollama::Ollama::new(&st.ollama_url, &st.ollama_model);
     cx.log(&format!("teaching rounds {}–{} with {}", from + 1, total, st.ollama_model));
     teacher::teach(cx, &ol, from, total, st.lessons, st.target);
-    crate::jobs::save(cx);
 }
 
 /// Everything the UI shows about a loaded model.

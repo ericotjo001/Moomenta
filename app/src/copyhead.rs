@@ -10,6 +10,7 @@ pub const RECENT: usize = 6;
 pub const FROM_BAG: usize = 16;
 pub const SLOTS: usize = RECENT + FROM_BAG;
 
+#[derive(Clone)]
 pub struct Copy {
     pub wc: Vec<f32>, // SLOTS × d
     pub bc: Vec<f32>, // SLOTS

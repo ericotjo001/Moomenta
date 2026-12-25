@@ -80,6 +80,8 @@ pub struct Column {
     pub loss: f32,
     pub label: String,
     pub dir: PathBuf,
+    /// changed since the last save (only changed columns are written)
+    pub dirty: std::cell::Cell<bool>,
 }
 
 pub struct Cortex {
@@ -105,7 +107,7 @@ impl Cortex {
     }
 
     pub fn new(first: Sam, dir: &Path, new_cfg: Cfg, max_cols: usize, power: Power, cache: u64) -> Cortex {
-        let c0 = Column { sam: first, proto: vec![0.0; SIG], blocks: 0, loss: f32::NAN, label: String::new(), dir: dir.to_path_buf() };
+        let c0 = Column { sam: first, proto: vec![0.0; SIG], blocks: 0, loss: f32::NAN, label: String::new(), dir: dir.to_path_buf(), dirty: true.into() };
         Cortex { cols: vec![c0], max_cols: max_cols.max(1), power, stats: Stats::default(), dir: dir.to_path_buf(), new_cfg, cache, seed: 7 }
     }
 
@@ -119,7 +121,7 @@ impl Cortex {
             if i > 0 {
                 let d = col_dir(dir, i);
                 match Sam::load(&d, new_cfg, cache) {
-                    Ok(s) => cx.cols.push(Column { sam: s, proto: vec![0.0; SIG], blocks: 0, loss: f32::NAN, label: String::new(), dir: d }),
+                    Ok(s) => cx.cols.push(Column { sam: s, proto: vec![0.0; SIG], blocks: 0, loss: f32::NAN, label: String::new(), dir: d, dirty: false.into() }),
                     Err(_) => break,
                 }
             }
@@ -152,7 +154,10 @@ impl Cortex {
         c.insert("skipped".into(), self.stats.skipped.to_string());
         let mut protos = Vec::with_capacity(self.cols.len() * SIG * 4);
         for (i, col) in self.cols.iter().enumerate() {
-            col.sam.save(&col.dir)?;
+            if col.dirty.get() || !col.dir.join("core.bin").is_file() {
+                col.sam.save(&col.dir)?;
+                col.dirty.set(false);
+            }
             c.insert(format!("col{}.blocks", i), col.blocks.to_string());
             c.insert(format!("col{}.loss", i), if col.loss.is_finite() { format!("{:.4}", col.loss) } else { "nan".into() });
             c.insert(format!("col{}.label", i), col.label.replace(['\n', '='], " "));
@@ -198,8 +203,9 @@ impl Cortex {
                 Sam::wipe(&d);
                 self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
                 match Sam::new(self.new_cfg, self.cols[0].sam.zd, &d, self.cache / (i as u64 + 1), self.seed) {
-                    Ok(s) => {
-                        self.cols.push(Column { sam: s, proto: vec![0.0; SIG], blocks: 0, loss: f32::NAN, label: String::new(), dir: d });
+                    Ok(mut s) => {
+                        s.inherit(&self.cols[0].sam); // starts knowing the basic language of column 0
+                        self.cols.push(Column { sam: s, proto: vec![0.0; SIG], blocks: 0, loss: f32::NAN, label: String::new(), dir: d, dirty: true.into() });
                         self.set_cache(self.cache);
                         i
                     }
@@ -232,28 +238,58 @@ impl Cortex {
         for block in blocks(text) {
             let first = block.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim().trim_start_matches("User:").trim().to_string();
             let ci = self.route(&signature(&block), &first);
-            let ps = pieces(&block);
-            for _ in 0..epochs {
-                let col = &mut self.cols[ci];
-                let fresh = col.sam.tokens_seen == 0;
-                let refs: Vec<&str> = ps.iter().map(String::as_str).collect();
-                let ls: Vec<PieceLoss> = if fresh { vec![] } else { col.sam.losses(&refs, embed, threads) };
-                let mut keep = Vec::new();
-                for (i, p) in ps.iter().enumerate() {
-                    let known = ls.get(i).is_some_and(|l| l.unknown == 0 && l.n > 0 && l.mean < self.power.skip);
-                    let words = p.split_whitespace().count() as u64;
-                    if known { self.stats.skipped += words } else { self.stats.learned += words; keep.push(p.as_str()) }
-                }
-                if keep.is_empty() {
-                    break; // the column knows it all: no more passes needed
-                }
-                let l = col.sam.train_text(&keep.join("\n"), 1, threads, embed, rng);
-                col.loss = if col.loss.is_finite() { col.loss * 0.8 + l * 0.2 } else { l };
-                tot += l;
-                n += 1;
-            }
+            let (t, k) = self.learn_block(ci, &block, epochs, threads, embed, rng);
+            tot += t;
+            n += k;
         }
         if n == 0 { 0.0 } else { tot / n as f32 }
+    }
+
+    /// Learn general language into column 0, the base every new column starts from (fast start).
+    pub fn train_base(&mut self, text: &str, epochs: usize, threads: usize, embed: Embed, rng: &mut Rng) -> f32 {
+        let (mut tot, mut n) = (0.0, 0);
+        for block in blocks(text) {
+            let c = &mut self.cols[0];
+            let sig = signature(&block);
+            let a = 1.0 / (c.blocks as f32 + 1.0).min(50.0);
+            for (p, x) in c.proto.iter_mut().zip(&sig) {
+                *p = *p * (1.0 - a) + x * a;
+            }
+            let m = dot(&c.proto, &c.proto).sqrt().max(1e-6);
+            c.proto.iter_mut().for_each(|p| *p /= m);
+            c.blocks += 1;
+            c.label = "basic language".into();
+            let (t, k) = self.learn_block(0, &block, epochs, threads, embed, rng);
+            tot += t;
+            n += k;
+        }
+        if n == 0 { 0.0 } else { tot / n as f32 }
+    }
+
+    fn learn_block(&mut self, ci: usize, block: &str, epochs: usize, threads: usize, embed: Embed, rng: &mut Rng) -> (f32, usize) {
+        let (mut tot, mut n) = (0.0, 0);
+        let ps = pieces(block);
+        for _ in 0..epochs {
+            let col = &mut self.cols[ci];
+            let fresh = col.sam.tokens_seen == 0;
+            let refs: Vec<&str> = ps.iter().map(String::as_str).collect();
+            let ls: Vec<PieceLoss> = if fresh { vec![] } else { col.sam.losses(&refs, embed, threads) };
+            let mut keep = Vec::new();
+            for (i, p) in ps.iter().enumerate() {
+                let known = ls.get(i).is_some_and(|l| l.unknown == 0 && l.n > 0 && l.mean < self.power.skip);
+                let words = p.split_whitespace().count() as u64;
+                if known { self.stats.skipped += words } else { self.stats.learned += words; keep.push(p.as_str()) }
+            }
+            if keep.is_empty() {
+                break; // the column knows it all: no more passes needed
+            }
+            let l = col.sam.train_text(&keep.join("\n"), 1, threads, embed, rng);
+            col.dirty.set(true);
+            col.loss = if col.loss.is_finite() { col.loss * 0.8 + l * 0.2 } else { l };
+            tot += l;
+            n += 1;
+        }
+        (tot, n)
     }
 
     /// Proposals for a question from the awake columns, in turn (for exploration / rewards).
@@ -298,6 +334,7 @@ impl Cortex {
             let mine: Vec<(Vec<u32>, f32)> = replies.iter().filter(|(r, _)| r.0 == ci).map(|(r, a)| (r.1.clone(), *a)).collect();
             if !mine.is_empty() {
                 self.cols[ci].sam.reinforce(user, &mine, embed, threads);
+                self.cols[ci].dirty.set(true);
             }
         }
     }
