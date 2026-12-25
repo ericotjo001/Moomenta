@@ -142,7 +142,7 @@ New models are sized to ≤ ¼ of the budget; the rest is the file list and the 
 `states/models/<name>/` (model, core tables, `info.cfg`), `states/environments.cfg`, `ws/` (environments), `exports/` (3D builds).
 
 ## Install (Windows, macOS, Linux)
-1. Unzip `Moomenta-v-X-Y.zip`.
+1. Download `Moomenta-v-X-Y.zip` from the repository's **Releases** page and unzip it.
 2. Start the installer for your computer:
    - **Windows**: double-click `installer-windows\setup.bat`
    - **macOS**: double-click `installer-macos/setup.command` (first time: right-click → Open)

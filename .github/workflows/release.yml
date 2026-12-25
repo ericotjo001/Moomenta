@@ -1,13 +1,32 @@
-# Builds the program + setup for every OS and assembles <NAME>-<VERSION>.zip.
-# Run it from the Actions tab (workflow_dispatch) or by pushing a tag "v-*".
+# CI/CD: every push to main is tested and built for every OS; the zip is kept as a download.
+# When appinfo::VERSION (appinfo/src/lib.rs) is a version that has no GitHub Release yet, the
+# workflow also creates the tag and a GitHub Release with <NAME>-<VERSION>.zip attached.
+# So a release = bump VERSION and push. Also runs from the Actions tab and on pull requests (no release).
 name: release
 on:
-  workflow_dispatch:
   push:
+    branches: [main]
     tags: ["v-*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # to create the tag + release
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --release -p app
+      - run: cargo clippy -p app -p xtask
+
   build:
+    needs: test
     strategy:
       fail-fast: false
       matrix:
@@ -42,3 +61,17 @@ jobs:
         with:
           name: release-zip
           path: dist/*.zip
+      - name: Release (only for a new VERSION, only from main or a tag)
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(sed -n 's/^pub const VERSION: &str = "\(.*\)";/\1/p' appinfo/src/lib.rs)
+          N=$(sed -n 's/^pub const NAME: &str = "\(.*\)";/\1/p' appinfo/src/lib.rs)
+          test -n "$V" && test -n "$N"
+          if gh release view "$V" >/dev/null 2>&1; then
+            echo "Release $V already exists: bump VERSION in appinfo/src/lib.rs to make a new one."
+            exit 0
+          fi
+          gh release create "$V" dist/"$N-$V".zip --target "$GITHUB_SHA" --title "$N $V" --notes \
+            "Unzip, then start the installer for your computer: installer-windows/setup.bat, installer-macos/setup.command (first time: right-click → Open), or sh installer-linux/setup.sh. See README.md."

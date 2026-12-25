@@ -102,7 +102,7 @@ Release file: `dist/<NAME>-v-<main>-<n>.zip` → extracts to `<NAME>-v-<main>-<n
 ├── installer-windows/setup.bat  installer-macos/setup.command  installer-linux/setup.sh
 ├── resources/                 optional read-only data (create when needed)
 ├── states/README.txt          runtime data folder (only the README is shipped)
-└── .github/workflows/release.yml   builds all OSes + the zip
+└── .github/workflows/release.yml   CI/CD: test, build all OSes, zip, release on a new VERSION
 
 Release zip <NAME>-v-X-Y/:  README.md, installer-*/, bin/<plat>/{<EXE>,setup}, states/README.txt, resources/
 Installed  <NAME>-<label>/: README.md, bin/<plat>/<EXE>, states/, resources/, <NAME>-<label>.* launchers
@@ -127,8 +127,11 @@ Installed  <NAME>-<label>/: README.md, bin/<plat>/<EXE>, states/, resources/, <N
   A zip without `bin/windows-x86_64/` makes the Windows installer stop ("no Windows build").
 - Several targets from one machine (if their toolchains/linkers exist):
   `cargo xtask release --target x86_64-pc-windows-msvc --target ...`.
-- All OSes: push a tag `v-X-Y` or run the **release** workflow on GitHub (Actions tab); download the
-  `release-zip` artifact. Binaries built elsewhere can be merged: `cargo xtask build --out DIR` on
+- All OSes (CI/CD, `.github/workflows/release.yml`): every push to `main` runs tests and builds
+  every OS (zip kept as the run's `release-zip` artifact). If `appinfo::VERSION` has no GitHub
+  Release yet, the workflow creates the tag + Release with the zip. **To release: bump VERSION
+  and push to main** — never tag by hand (this environment's git proxy refuses tag pushes).
+  Pull requests are tested and built but never released. Binaries built elsewhere can be merged: `cargo xtask build --out DIR` on
   each machine, then `cargo xtask release --no-build --collect DIR1 --collect DIR2`.
 - Linux binaries are built on ubuntu-22.04 (older glibc = runs on more distros). macOS binaries are
   unsigned: the installer removes the quarantine flag; the user confirms right-click → Open once.
