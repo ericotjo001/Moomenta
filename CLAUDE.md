@@ -14,7 +14,7 @@ Console program (`CONSOLE = true`) that serves a local web UI (127.0.0.1 only), 
   (`now`: chat, search, builds) go first, so the model stays usable while it trains. **Never hold the
   model for a whole job, or while waiting for Ollama.** `Ctx` = model + stop + log + progress.
 - `jobs.rs` long jobs in short steps (learn, drills, practice, builds; teacher in teacher.rs). Round
-  jobs take `from`/`total`, save every round and report progress; api.rs keeps a resume record
+  jobs take `from`/`total`, save every ~4 min (Checkpoint) and report progress; api.rs keeps a resume record
   `states/models/<name>/job.cfg` (store::Unfinished) → Resume button. `states/last.cfg` = the model
   reopened at start-up. Quit stops the running job after its step and keeps its record.
 - `seed.rs` fast start: generated practice dialogues (world facts, stories + questions, word-game
